@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# pre-push: run the test suite on the tree being pushed; red => push blocked.
+# Install:  git config core.hooksPath githooks
+#
+# There is no skip switch, on purpose. Slow / flaky / failing are all "fix it" signals.
+#
+# SIGPIPE / stdin discipline: git writes the ref list to this hook's stdin. If the hook never
+# drains it, git can take SIGPIPE and the push fails randomly -- which people then "fix" with
+# --no-verify. So: ignore SIGPIPE and drain stdin first, before anything can exit early.
+trap '' PIPE
+REFS="$(cat || true)"
+set -uo pipefail
+
+# Git hands us no refs when every ref was already rejected (non-fast-forward) or up to date:
+# nothing will be pushed, so there is nothing to test. This is not a bypass -- the remote does not change.
+case "$REFS" in
+  *[![:space:]]*) : ;;
+  *) echo "pre-push: no refs to update; nothing to test" >&2; exit 0 ;;
+esac
+
+REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+  echo "pre-push: cannot locate repository -> blocked (cannot judge = do not allow)" >&2; exit 1; }
+cd "$REPO" || exit 1
+
+PY="${PYTHON:-}"
+if [ -z "$PY" ]; then
+  for cand in "$REPO/.venv/bin/python3" "$REPO/venv/bin/python3"; do
+    [ -x "$cand" ] && { PY="$cand"; break; }
+  done
+fi
+PY="${PY:-python3}"
+
+# The interpreter must prove it is a real Python 3 that can import pytest. Otherwise
+# `PYTHON=/usr/bin/true git push` would turn every check into a no-op that "passes" --
+# a de-facto skip switch.
+if [ "$("$PY" -c 'import sys, pytest; sys.stdout.write("ok")' 2>/dev/null)" != "ok" ]; then
+  echo "pre-push: $PY is not a Python 3 with pytest installed -> blocked" >&2
+  echo "          install test deps (pip install pytest) and push again; do not skip the hook" >&2
+  exit 1
+fi
+
+printf '%s\n' "$REFS" | PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m harness.prepush.run

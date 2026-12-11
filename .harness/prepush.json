@@ -1,0 +1,5 @@
+{
+  "full": ["{python}", "-m", "pytest", "-q"],
+  "guard": ["{python}", "-m", "pytest", "-q", "-m", "guard"],
+  "cheap_globs": ["docs/*", "*.md"]
+}

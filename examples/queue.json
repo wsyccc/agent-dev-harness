@@ -1,0 +1,9 @@
+{
+  "queue": [
+    {"order": 1, "ticket": "101", "depends_on": null, "status": "merged", "pod": "p1", "prs": {}},
+    {"order": 2, "ticket": "102", "depends_on": "101", "status": "queued", "pod": null, "prs": {}},
+    {"order": 3, "ticket": "103", "depends_on": null, "status": "queued", "pod": null, "prs": {}},
+    {"order": 4, "ticket": "104", "depends_on": ["102", "103"], "status": "queued", "pod": null, "prs": {}},
+    {"order": 5, "ticket": "105", "depends_on": "999", "status": "queued", "pod": null, "prs": {}}
+  ]
+}

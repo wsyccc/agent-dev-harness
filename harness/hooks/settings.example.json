@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "python3 /path/to/agent-dev-harness/harness/hooks/block_gate_bypass.py"},
+          {"type": "command", "command": "python3 /path/to/agent-dev-harness/harness/hooks/require_pipe_verdict.py"}
+        ]
+      }
+    ]
+  }
+}

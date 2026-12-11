@@ -1,0 +1,90 @@
+import pytest
+
+from harness.gates import gatebypass, pipeverdict, shellsplit
+
+pytestmark = pytest.mark.guard
+
+NV = "--no-" + "verify"  # spelled in two halves so this file does not trip hook scanners in other repos
+
+
+# ── shellsplit ─────────────────────────────────────────────────────────────────────────────────
+def test_stream_keeps_fd_redirection_in_word():
+    s = shellsplit.stream("git push 2>&1 | tail -5 && echo ok")
+    assert s == [("seg", ["git", "push", "2>&1"]), ("op", "|"), ("seg", ["tail", "-5"]),
+                 ("op", "&&"), ("seg", ["echo", "ok"])]
+
+
+def test_quotes_and_prefix():
+    env, toks = shellsplit.split_prefix(shellsplit.segments("HUSKY=0 env A='x y' git commit -m \"a; b\"")[0])
+    assert env == {"HUSKY": "0", "A": "x y"} and toks == ["git", "commit", "-m", "a; b"]
+
+
+def test_heredoc_is_a_lex_error():
+    with pytest.raises(shellsplit.LexError):
+        shellsplit.stream("cat <<EOF\nx\nEOF")
+
+
+# ── gatebypass ─────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("cmd", [
+    "git push " + NV,
+    "git commit -n -m wip",
+    "cd x && git commit " + NV + " -m 'msg'",
+    "HUSKY=0 git push origin HEAD",
+    "SKIP=lint git commit -m x",
+    "HUSKY=$X git push",                         # unknown value -> judged as disabling
+    "export HUSKY=0; git push",
+    "git -c core.hooksPath=/dev/null commit -m x",
+    "git -C repo -c core.hooksPath=/tmp/none push",
+    "git --config-env=core.hooksPath=EMPTY push",
+    "GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_COUNT=1 git push",
+])
+def test_bypass_detected(cmd):
+    assert gatebypass.hits(cmd), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "git push",
+    "git push -n",                                # --dry-run, not a hook bypass
+    "git commit -m 'the message may mention " + NV + "'",
+    "HUSKY=0 npm test",                           # not a push/commit
+    "HUSKY=1 git push",
+    "git log " + NV,                              # not a gated verb
+    "echo git push " + NV,
+])
+def test_bypass_allowed(cmd):
+    assert gatebypass.hits(cmd) == [], cmd
+
+
+def test_describe_mentions_token():
+    text = gatebypass.describe(gatebypass.hits("git push " + NV))
+    assert NV in text and "never skipped" in text
+
+
+# ── pipeverdict ────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("cmd,family", [
+    ("git push origin HEAD 2>&1 | tail -40", "rc_only"),
+    ("git -C repo push | grep -v x | tail", "rc_only"),
+    ("npm run build | tail", "rc_only"),
+    ("pytest -q | head -20", "tail_verdict"),
+    ("python3 -m pytest tests | head", "tail_verdict"),
+    ("git rebase origin/main | tail -1 && git push", "gates_next"),
+    ("(git pull --rebase | tail -3) && make", "gates_next"),
+])
+def test_swallowed(cmd, family):
+    hits = pipeverdict.swallowed_rc(cmd)
+    assert hits and hits[0]["family"] == family, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "pytest -q | tail -20",                       # verdict line kept
+    "pytest -q | grep -E '^E ' | head",           # author chose a filter
+    "git push 2>&1 | tee push.log",               # output kept on disk
+    "git push | grep -q rejected",                # predicate pipeline
+    "set -o pipefail; git push | tail",
+    "set -euo pipefail; git push | tail",
+    "git rebase main | tail -1",                  # nothing gated on it
+    "git push --help | head",
+    "git push",
+])
+def test_not_swallowed(cmd):
+    assert pipeverdict.swallowed_rc(cmd) == [], cmd

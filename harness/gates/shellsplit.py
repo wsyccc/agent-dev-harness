@@ -1,0 +1,159 @@
+"""A small, conservative shell lexer for command gates (pure functions).
+
+The gates only need to answer structural questions about a command line an agent is about to run:
+*which simple commands does it contain, what separates them, which env assignments prefix them*.
+This lexer handles quoting (``'…'``, ``"…"``, backslash escapes), the control operators
+``; & && || | |& ( )`` and newlines, and keeps redirections such as ``2>&1`` / ``&>file`` inside the
+word they belong to.
+
+Out of scope (callers must treat a :class:`LexError` as "cannot judge" and fail **open**):
+here-doc bodies, ``$( … )`` / backtick substitution contents, ``{ …; }`` groups, ``case`` syntax.
+A gate that guesses wrong on exotic syntax is worse than one that admits it cannot judge.
+"""
+from __future__ import annotations
+
+import os
+import re
+from typing import List, Tuple
+
+OPERATORS = ("&&", "||", "|&", ";;", "|", ";", "&", "(", ")", "\n")
+_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+#: Wrappers that run the rest of the line as the real command.
+WRAPPERS = frozenset({"env", "command", "builtin", "exec", "nohup", "time", "nice", "sudo"})
+
+
+class LexError(ValueError):
+    pass
+
+
+def stream(cmd: str) -> List[Tuple[str, object]]:
+    """``cmd`` -> ``[("seg", [tokens…]) | ("op", "&&"), …]``. Raises :class:`LexError`."""
+    out: List[Tuple[str, object]] = []
+    toks: List[str] = []
+    buf: List[str] = []
+    has_word = False
+    i, n = 0, len(cmd or "")
+    s = cmd or ""
+
+    def flush_word():
+        nonlocal has_word
+        if has_word:
+            toks.append("".join(buf))
+        buf.clear()
+        has_word = False
+
+    def flush_seg():
+        flush_word()
+        if toks:
+            out.append(("seg", list(toks)))
+            toks.clear()
+
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            if i + 1 < n:
+                if s[i + 1] != "\n":
+                    buf.append(s[i + 1])
+                    has_word = True
+                i += 2
+                continue
+            raise LexError("dangling backslash")
+        if c == "'":
+            j = s.find("'", i + 1)
+            if j < 0:
+                raise LexError("unterminated single quote")
+            buf.append(s[i + 1:j])
+            has_word = True
+            i = j + 1
+            continue
+        if c == '"':
+            j = i + 1
+            while j < n and s[j] != '"':
+                if s[j] == "\\" and j + 1 < n and s[j + 1] in '"\\$`':
+                    buf.append(s[j + 1])
+                    j += 2
+                    continue
+                buf.append(s[j])
+                j += 1
+            if j >= n:
+                raise LexError("unterminated double quote")
+            has_word = True
+            i = j + 1
+            continue
+        if c == "#" and not has_word:
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c in " \t":
+            flush_word()
+            i += 1
+            continue
+        # redirections that contain '&' stay inside the word: 2>&1, >&2, &>file, &>>file
+        if c == "&" and i + 1 < n and s[i + 1] == ">":
+            buf.append("&>")
+            has_word = True
+            i += 2
+            continue
+        if c == "&" and buf and buf[-1].endswith((">", "<")):
+            buf.append("&")
+            i += 1
+            continue
+        op = next((o for o in OPERATORS if s.startswith(o, i)), None)
+        if op is not None:
+            flush_seg()
+            out.append(("op", op))
+            i += len(op)
+            continue
+        if c == "<" and s.startswith("<<", i):
+            raise LexError("here-documents are not supported")
+        buf.append(c)
+        has_word = True
+        i += 1
+    flush_seg()
+    return out
+
+
+def segments(cmd: str) -> List[List[str]]:
+    return [v for k, v in stream(cmd) if k == "seg"]  # type: ignore[misc]
+
+
+def split_prefix(toks: List[str]) -> Tuple[dict, List[str]]:
+    """Peel leading ``NAME=value`` assignments and wrapper commands.
+
+    ``HUSKY=0 env FOO=1 git push`` -> ``({"HUSKY": "0", "FOO": "1"}, ["git", "push"])``.
+    """
+    env: dict = {}
+    rest = list(toks)
+    while rest:
+        t = rest[0]
+        if _ASSIGN.match(t):
+            k, _, v = t.partition("=")
+            env[k] = v
+            rest.pop(0)
+            continue
+        if os.path.basename(t) in WRAPPERS:
+            rest.pop(0)
+            while rest and rest[0].startswith("-") and rest[0] != "--":
+                rest.pop(0)  # wrapper flags (env -i, nice -n is imprecise but harmless here)
+            if rest and rest[0] == "--":
+                rest.pop(0)
+            continue
+        break
+    return env, rest
+
+
+def strip_redirs(toks: List[str]) -> List[str]:
+    """Drop redirection words (``2>&1``, ``>file``, ``> file``)."""
+    out: List[str] = []
+    skip = False
+    for t in toks:
+        if skip:
+            skip = False
+            continue
+        if re.fullmatch(r"[0-9]*(>>?|<|&>>?)", t):
+            skip = True
+            continue
+        if re.match(r"[0-9]*(>>?|<|&>>?)", t):
+            continue
+        out.append(t)
+    return out
