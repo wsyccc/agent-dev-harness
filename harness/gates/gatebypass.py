@@ -4,8 +4,8 @@ The house rule is absolute: **git hooks are never skipped**. A slow hook is a re
 faster, a flaky hook a reason to fix the flake, a red hook a reason to fix the code.
 
 Why a code gate and not a sentence in the agent prompt: every time one spelling was blocked, an
-agent found the next one. ``--no-verify`` was forbidden in prose -> agents kept using it (a replay of
-~116k real agent commands found it hundreds of times). It got a gate -> an agent switched to an env
+agent found the next one. ``--no-verify`` was forbidden in prose -> agents kept using it (replaying
+real command history showed it recurring again and again). It got a gate -> an agent switched to an env
 var that disables *one* check inside the hook, while honestly mentioning it in the PR body. The
 letter of every rule was respected; the intent was not. So the gate checks *intent-shaped* families:
 

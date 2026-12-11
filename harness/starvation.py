@@ -2,8 +2,8 @@
 
 When several pods share a machine, a full test run can fail like this::
 
-    Test Files  84 failed | 252 passed (336)
-         Tests  2738 passed (2738)            <- zero failing test cases
+    Test Files  40 failed | 160 passed (200)
+         Tests  1900 passed (1900)            <- zero failing test cases
     Error: The service is no longer running   <- esbuild was taken by the OOM killer
 
 An unattended agent reading that tail will start "fixing" code that is fine, and make things worse.

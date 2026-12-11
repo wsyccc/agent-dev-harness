@@ -92,7 +92,7 @@ def test_pause_phrase_is_self_evident():
 
 
 # ── starvation ─────────────────────────────────────────────────────────────────────────────────
-VITEST_TAIL = " Test Files  84 failed | 252 passed (336)\n      Tests  2738 passed (2738)\n"
+VITEST_TAIL = " Test Files  40 failed | 160 passed (200)\n      Tests  1900 passed (1900)\n"
 
 
 def test_starvation_needs_both_signals():
@@ -106,7 +106,7 @@ def test_starvation_needs_both_signals():
 
 def test_truncated_log_is_not_zero_failures():
     # "Tests" line missing: unknown, not "0 failed" -> no mass fingerprint invented
-    assert starvation.signals(" Test Files  84 failed | 2 passed (86)\n")["mass_collect_failure"] is False
+    assert starvation.signals(" Test Files  40 failed | 2 passed (42)\n")["mass_collect_failure"] is False
 
 
 # ── tracker ────────────────────────────────────────────────────────────────────────────────────

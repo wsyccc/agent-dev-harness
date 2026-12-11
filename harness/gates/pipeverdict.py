@@ -19,9 +19,9 @@ gates_next     ``git rebase/merge/cherry-pick/pull/   the pipeline is followed b
                                                       next step would run on a half-applied tree
 ============== ====================================== ============================================
 
-The narrowing was measured, not guessed: blocking every pipeline from those heads would have hit
-~10% of a real command corpus (``pytest | tail`` alone is the house idiom, and keeps the verdict
-line). The narrowed rules hit ~1.6%.
+The narrowing was tuned by replaying real command history, not guessed: blocking every pipeline
+from those heads would have flagged a large share of ordinary commands (``pytest | tail`` alone is
+the house idiom, and keeps the verdict line); the narrowed rules flag only a small fraction.
 
 Allowed on purpose: ``… | grep -q pat`` (the pipeline *is* a yes/no question) and
 ``… | tee file`` (output stays on disk; does not exempt ``gates_next``). ``set -o pipefail`` anywhere

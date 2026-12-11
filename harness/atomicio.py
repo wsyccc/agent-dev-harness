@@ -3,9 +3,9 @@
 ``open(path, "w")`` truncates first and writes in chunks; any other process reading the path in
 between sees an empty or half-written file. The harness is full of "one process writes, another
 polls the directory" files (review receipts read by a commit gate on every commit, request
-envelopes picked up by a runner, report envelopes globbed by the watcher). Measured locally with a
-13 KB JSON, 4 reader threads and ~250 rewrites: direct writes produced a torn read 44% of the time,
-atomic publishing 0%.
+envelopes picked up by a runner, report envelopes globbed by the watcher). A local stress test
+(several reader threads polling a JSON file while it is rewritten in a loop) makes the difference
+obvious: direct writes regularly produce torn reads, atomic publishing never does.
 
 Rules for the temporary name (each one was learned the hard way):
 
