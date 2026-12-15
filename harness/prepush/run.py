@@ -17,7 +17,7 @@ Config: ``.harness/prepush.json`` in the repo root, e.g.::
 
     {"full":  ["{python}", "-m", "pytest", "-q"],
      "guard": ["{python}", "-m", "pytest", "-q", "-m", "guard"],
-     "cheap_globs": ["docs/*", "*.md"]}
+     "cheap_globs": ["docs/**", "**/*.md"]}
 
 There is intentionally no environment variable that skips this gate.
 """
@@ -42,7 +42,7 @@ ZERO = "0" * 40
 DEFAULT_CONFIG = {
     "full": ["{python}", "-m", "pytest", "-q"],
     "guard": ["{python}", "-m", "pytest", "-q", "-m", "guard"],
-    "cheap_globs": ["docs/*", "*.md"],
+    "cheap_globs": ["docs/**", "**/*.md"],
 }
 
 

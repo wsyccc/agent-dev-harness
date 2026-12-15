@@ -9,14 +9,17 @@ The real list lives outside the repo (``HARNESS_LEAK_DENYLIST``, default
     cs:Swift                      case-sensitive whole word (for names that are also common words)
     re:\\bacme[-_ ]?pay\\b         Python regex, case-insensitive (use (?-i:...) for case-sensitive parts)
 
-"Whole word" means: not glued to another *letter or digit*. ``_``, ``-``, ``/`` and ``.`` are
-boundaries, so ``acme`` matches ``acme_api``, ``acme-web`` and ``acme.example`` but not
-``acmesoft``. Terms containing non-ASCII characters are matched as plain substrings (word
-boundaries mean nothing between CJK characters).
+"Whole word" means: not glued to another *letter or digit* — except that a camelCase step counts
+as a boundary. ``_``, ``-``, ``/`` and ``.`` are boundaries, so ``acme`` matches ``acme_api``,
+``acme-web``, ``acme.example``, ``AcmeClient``, ``myAcmeThing`` and ``acmeApi``, but not
+``acmesoft`` or ``diacme``. Terms containing non-ASCII characters are matched as plain
+substrings (word boundaries mean nothing between CJK characters).
 
-Failure direction: a configured path that does not exist raises :class:`DenylistMissing`, and an
-invalid regex raises :class:`DenylistError` — both block the commit / push. "Cannot judge" is
-never "clean". An *empty* file is accepted: it is how a contributor without private terms says so.
+Failure direction: a configured path that does not exist raises :class:`DenylistMissing`; an
+invalid regex, a path that is not a regular file (``/dev/null``) or a file inside a git work tree
+(a list in a repo can be emptied by a commit, or published by one) raise :class:`DenylistError` —
+all block the commit / push. "Cannot judge" is never "clean". An *empty* file is accepted: it is
+how a contributor without private terms says so. Error messages never quote an entry.
 """
 from __future__ import annotations
 
@@ -28,7 +31,10 @@ from typing import Iterable, List, Pattern, Tuple
 from ..core import config as C
 
 DEFAULT_NAME = "leak-denylist.txt"
-_EDGE_L, _EDGE_R = r"(?<![A-Za-z0-9])", r"(?![A-Za-z0-9])"
+#: Left edge: not after a letter/digit, or a camelCase step (lower/digit then the term's upper first
+#: letter). Right edge: not followed by a lower-case letter or digit. Case-sensitive even under re.I.
+_EDGE_L = r"(?-i:(?<![A-Za-z0-9])|(?<=[a-z0-9])(?=[A-Z]))"
+_EDGE_R = r"(?-i:(?![a-z0-9]))"
 
 
 class DenylistError(ValueError):
@@ -62,7 +68,7 @@ def compile_entry(entry: str) -> Pattern[str]:
             return re.compile(_EDGE_L + re.escape(term) + _EDGE_R, flags)
         return re.compile(re.escape(term), flags)
     except re.error as e:
-        raise DenylistError("invalid regex %r: %s" % (entry, e)) from None
+        raise DenylistError("invalid regex (%s)" % e.msg) from None
 
 
 def parse(text: str, *, source: str = "denylist") -> List[Term]:
@@ -84,9 +90,26 @@ def configured_paths(cfg: C.Config) -> Tuple[str, ...]:
     return tuple(paths) if paths else (C.private_path(cfg, DEFAULT_NAME),)
 
 
+def inside_work_tree(path: str) -> bool:
+    """Is ``path`` inside a git work tree (any ancestor directory holds ``.git``)?"""
+    d = os.path.dirname(os.path.realpath(path))
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return True
+        parent = os.path.dirname(d)
+        if parent == d:
+            return False
+        d = parent
+
+
 def load(paths: Iterable[str]) -> List[Term]:
     terms: List[Term] = []
     for p in paths:
+        if os.path.exists(p) and not os.path.isfile(p):
+            raise DenylistError("leak denylist %s is not a regular file" % p)
+        if os.path.exists(p) and inside_work_tree(p):
+            raise DenylistError("leak denylist %s is inside a git work tree; keep it outside every repository "
+                                "(a list inside a repo can be emptied or published by a commit)" % p)
         try:
             with open(p, encoding="utf-8") as f:
                 text = f.read()

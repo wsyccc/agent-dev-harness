@@ -25,13 +25,14 @@ All functions here are pure; git queries are injected as callables.
 """
 from __future__ import annotations
 
-import fnmatch
 import json
 import os
 import socket
 import time
 from dataclasses import asdict, dataclass
 from typing import Callable, Iterable, List, Optional, Sequence
+
+from ..core import pathglob
 
 FULL = "full"
 GUARD = "guard"
@@ -107,8 +108,9 @@ def red_veto(target: str, baseline: Receipt, receipts: Sequence[Receipt],
 
 
 def only_cheap(paths: Iterable[str], cheap_globs: Sequence[str]) -> bool:
+    """Path globs (``harness.core.pathglob``: ``*`` stays inside one segment, ``**`` = segments)."""
     paths = list(paths)
-    return bool(paths) and all(any(fnmatch.fnmatch(p, g) for g in cheap_globs) for p in paths)
+    return bool(paths) and all(any(pathglob.match(p, g) for g in cheap_globs) for p in paths)
 
 
 def decide(target: str, receipts: Sequence[Receipt], *, host: str, is_ancestor: IsAncestor,

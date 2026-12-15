@@ -15,14 +15,14 @@ from typing import Optional
 from ..core import config as C
 from . import denylist as D
 from . import gitscan as G
-from .scan import Scanner, load_allow, render
+from .scan import Scanner, render
 
 
 def make_scanner(repo: str, *, cfg: Optional[C.Config] = None, builtin_only: bool = False) -> Scanner:
-    """Built-in rules + the configured private denylist + the repo's allowlist.
-    Raises :class:`~.denylist.DenylistError` / ``ValueError`` (callers block)."""
+    """Built-in rules + the configured private denylist (no allowlist: the git scanners install the
+    one committed in what they judge). Raises :class:`~.denylist.DenylistError` (callers block)."""
     terms = [] if builtin_only else D.load_configured(cfg or C.load())
-    return Scanner(terms, allow=load_allow(repo))
+    return Scanner(terms)
 
 
 def _blocked(stage: str, why: str) -> int:

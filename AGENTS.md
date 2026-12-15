@@ -33,13 +33,16 @@ wants you to have read first. The knowledge-base index is `docs/README.md`.
      built-in shapes + a private denylist that lives **outside** the repo
      (`HARNESS_LEAK_DENYLIST`). A missing denylist blocks. CI runs gitleaks + the built-in shapes.
 2. **Git hooks are never skipped.** No `--no-verify`, `git commit -n`, `HUSKY=0`, `SKIP=…`,
-   `-c core.hooksPath=…`, `git config core.hooksPath <other>` (blocked by `devtools/hooks/bash_gate.py`).
+   `-c core.hooksPath=…`, `git config core.hooksPath <other>`, and no inline
+   `HARNESS_LEAK_DENYLIST=… git push` (blocked by `devtools/hooks/bash_gate.py`).
    A red hook means: fix what it reports.
 3. **Read before you write.** Writing any file here requires having read this file in full; writing
    code also requires `REVIEW_GUIDE.md`, `docs/README.md` and the area's design doc (blocked by
    `devtools/hooks/read_gate.py`). "Read" = the Read tool without offset/limit, or `cat <file>`.
-4. **The full suite runs on every push** (`githooks/pre-push`, after the leak gate). Release tags
-   `vX.Y.Z` are checked against `__version__`, `CHANGELOG.md` and the remote `main`.
+4. **Tests run on every push** (`githooks/pre-push`, after the leak gate): the full suite, or the
+   guard subset only when a green full-suite receipt on this machine already covers every changed
+   non-cheap path (`harness/prepush/receipt.py`). Release tags `vX.Y.Z` are checked against
+   `__version__`, `CHANGELOG.md` and the remote `main`.
 5. **Do not pipe away exit codes** of `git push`, `pytest` etc. (`… | tail` on a push hides a
    rejection; blocked by the bash gate).
 

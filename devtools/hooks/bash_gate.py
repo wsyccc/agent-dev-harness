@@ -2,7 +2,9 @@
 """PreToolUse(Bash): this repo's command gates, run on every Bash call an agent makes here.
 
   1. hook bypass: --no-verify, hook-disabling env vars, -c core.hooksPath=..., git config core.hooksPath
-     (harness/gates/gatebypass.py; the allowed hooks directory is this repo's `githooks`);
+     (harness/gates/gatebypass.py; the allowed hooks directory is this repo's `githooks`). Setting the
+     leak gate's own configuration inline on a commit / push (LEAK_GATE_ENVS) counts as disabling it:
+     the real values live in the shell profile, never on the command line;
   2. swallowed exit codes: `git push ... | tail`, `pytest | head`, ... (harness/gates/pipeverdict.py).
 Exit 0 = allow, exit 2 + stderr = deny (all findings listed). Infrastructure fails open (unreadable
 payload, a check that cannot import or lex -> that check allows, trace on stderr); a verdict blocks.
@@ -14,9 +16,16 @@ import sys
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 
+LEAK_GATE_ENVS = {
+    "HARNESS_LEAK_DENYLIST": ("truthy", "the private half of the leak gate (denylist redirected)"),
+    "HARNESS_PRIVATE_DIR": ("truthy", "the private half of the leak gate (private dir redirected)"),
+    "HARNESS_ENV_FILE": ("truthy", "the configuration the hooks read"),
+}
+
+
 def _bypass(cmd: str) -> str:
     from harness.gates import gatebypass as G  # noqa: PLC0415
-    found = G.hits(cmd, allowed_hooks_paths=("githooks",))
+    found = G.hits(cmd, extra_envs=LEAK_GATE_ENVS, allowed_hooks_paths=("githooks",))
     return G.describe(found) if found else ""
 
 

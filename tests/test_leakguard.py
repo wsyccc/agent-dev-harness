@@ -41,6 +41,7 @@ SHOULD_HIT = [
     ("fd7a" + ":115c:a1e0::1", "private-ipv6"),
     ("box.tail" + "1234.ts.net", "tailnet-host"),
     ("mail jane.doe" + "@" + "corp.io", "email"),
+    ("remote git" + "@" + "git.corp.io:team/repo.git", "email"),          # ssh login on a private host
     ("ou_" + HEX32, "lark-open-id"),
     ("oc_" + HEX32, "lark-open-id"),
     ("tbl" + "AbCdEf0123456789", "lark-table-id"),
@@ -51,7 +52,7 @@ SHOULD_HIT = [
 ]
 
 SHOULD_PASS = [
-    "contact dev" + "@example.com or a@b.test", "git" + "@github.com:org/repo.git",
+    "contact dev" + "@example.com or a@b.test", "git" + "@github.com:org/repo.git", "git" + "@gitlab.com:o/r",
     "123+bot" + "@users.noreply.github.com", "docs ip 192.0.2.10 and 203.0.113.5", "10.5 seconds",
     "version 10.1.2", "/Users/" + "you/project", "/home/" + "runner/work", "sk-" + "test-" + "x" * 40,
     "api_key = 'your-api-key-here-1234'", "token = '<insert token here>'", "@dataclass", "a@b",
@@ -104,7 +105,7 @@ def test_denylist_failures_are_errors(tmp_path):
 
 
 def test_allowlist_exempts_builtin_shapes_but_never_denylist_terms():
-    allow = parse_allow(json.dumps({"allow": ["acme", r"10\.9\.9\.9"]}))
+    allow = parse_allow(json.dumps({"allow": ["acme", "10." + "9.9.9"]}))
     s = Scanner(D.parse("acme"), allow=allow)
     assert [r for r, _, _ in s.scan_line("10." + "9.9.9 acme")] == ["denylist denylist:1"]
     with pytest.raises(ValueError):
@@ -118,7 +119,7 @@ def test_template_denylist_is_empty_and_parses():
 
 def test_added_lines_and_comment_stripping():
     diff = ("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,0 +5,2 @@\n+one\n+two\n"
-            "--- /dev/null\n+++ b/y\n@@ -0,0 +1 @@\n+three\n")
+            "diff --git a/y b/y\nnew file mode 100644\n--- /dev/null\n+++ b/y\n@@ -0,0 +1 @@\n+three\n")
     assert list(G.added_lines(diff)) == [("x", 5, "one"), ("x", 6, "two"), ("y", 1, "three")]
     assert G.strip_comments("subj\n# comment\nbody\n# ------------------------ >8 ------------------------\n+x") \
         == "subj\nbody"
@@ -209,7 +210,8 @@ def test_scan_push_covers_tree_history_names_and_refs(leakrepo):
     git(leakrepo, "add", ".")
     git(leakrepo, "commit", "-qm", "names")
     tip2 = git(leakrepo, "rev-parse", "HEAD").stdout.strip()
-    assert any("acme_notes.md" in f.where for f in G.scan_push(str(leakrepo), _push_refs(leakrepo, tip2, tip), s))
+    named = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip2, tip), s)
+    assert any(f.where.startswith("path ") and "_notes.md" in f.where and "acme" not in f.where for f in named)
     # a clean push is clean; deletions push nothing
     git(leakrepo, "rm", "-q", "acme_notes.md")
     git(leakrepo, "commit", "-qm", "clean")
@@ -270,3 +272,151 @@ def test_split_classify_cli_is_reproducible(leakrepo, tmp_path):
     table.write_text(table.read_text().replace("\tpriv\t", "\tpub\t"))
     p = subprocess.run(cli + ["--check", str(table)], capture_output=True, text=True, env=_env(), cwd=ROOT)
     assert p.returncode == 1 and "stale-table" in p.stdout
+
+
+# ── review round 1: holes found by an adversarial review, each pinned ──────────────────────────
+
+def _commit_all(repo, msg="c", env=None):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", msg, env=env)
+    return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def _scanner(repo):
+    from harness.leakguard.hook import make_scanner
+    return make_scanner(str(repo))
+
+
+def test_binary_and_utf16_content_is_scanned_not_skipped(leakrepo):
+    key = "AKIA" + "Q" * 16
+    (leakrepo / "blob.bin").write_bytes(b"\0\x01\n" + key.encode() + b"\nacme\n")
+    (leakrepo / "wide.txt").write_bytes("acme here".encode("utf-16-le"))
+    git(leakrepo, "add", "-A")
+    staged = G.scan_staged(str(leakrepo), _scanner(leakrepo))
+    assert {"aws-access-key", "denylist deny.txt:1"} <= {f.rule for f in staged if "blob.bin" in f.where}
+    assert any("wide.txt" in f.where for f in staged)
+    sha = _commit_all(leakrepo)
+    tree = G.scan_tree(str(leakrepo), sha, _scanner(leakrepo))
+    assert any(f.where == "blob.bin" for f in tree) and any(f.where == "wide.txt" for f in tree)
+
+
+def test_gitattributes_cannot_hide_added_lines(leakrepo):
+    (leakrepo / ".gitattributes").write_text("* -diff\n")
+    base = _commit_all(leakrepo, "attrs")
+    (leakrepo / "notes.txt").write_text("acme\n")
+    git(leakrepo, "add", "-A")
+    assert any("notes.txt" in f.where for f in G.scan_staged(str(leakrepo), _scanner(leakrepo)))
+    _commit_all(leakrepo, "add")
+    git(leakrepo, "rm", "-q", "notes.txt")
+    tip = _commit_all(leakrepo, "remove")
+    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip, base), _scanner(leakrepo))
+    assert any(f.where.startswith("notes.txt @") for f in found)
+
+
+def test_an_added_line_starting_with_plus_plus_is_content_not_a_header():
+    diff = ("diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -0,0 +1,3 @@\n"
+            "+++ acme\n+--- also content\n+last\n")
+    assert list(G.added_lines(diff)) == [("x", 1, "++ acme"), ("x", 2, "--- also content"), ("x", 3, "last")]
+
+
+def test_allowlist_is_literal_and_read_from_the_judged_commit(leakrepo):
+    import harness.leakguard.scan as S
+    assert S.parse_allow('{"allow": ["."]}') == frozenset({"."})
+    key = "AKIA" + "Q" * 16
+    s = Scanner(allow=S.parse_allow('{"allow": ["."]}'))
+    assert [r for r, _, _ in s.scan_line(key)] == ["aws-access-key"]       # "." is a literal, not a wildcard
+    # an uncommitted allowlist in the working tree does not exempt a pushed value
+    (leakrepo / "a.txt").write_text(key + "\n")
+    sha = _commit_all(leakrepo)
+    os.makedirs(leakrepo / ".harness")
+    (leakrepo / ".harness" / "leakscan.json").write_text(json.dumps({"allow": [key]}))
+    from harness.leakguard import hook as H
+    assert H.gate_push(str(leakrepo), _push_refs(leakrepo, sha)) == 1
+
+
+def test_denylist_inside_a_repo_or_not_a_regular_file_is_refused(leakrepo, tmp_path):
+    inside = leakrepo / "deny.txt"
+    inside.write_text("# nothing\n")
+    with pytest.raises(D.DenylistError, match="inside a git work tree"):
+        D.load([str(inside)])
+    with pytest.raises(D.DenylistError, match="regular file"):
+        D.load([os.devnull])
+    from harness.core import config as C
+    assert C.key("HARNESS_LEAK_DENYLIST").env_only and C.key("HARNESS_PRIVATE_DIR").env_only
+
+
+def test_locations_are_masked_too(leakrepo):
+    (leakrepo / "acme-notes.txt").write_text("x\n")
+    git(leakrepo, "add", "-A")
+    found = G.scan_staged(str(leakrepo), _scanner(leakrepo))
+    assert found and all("acme" not in f.where for f in found)
+    from harness.leakguard.scan import render
+    assert "acme" not in render(found)
+    with pytest.raises(D.DenylistError) as e:
+        D.parse("re:(acme")
+    assert "acme" not in str(e.value)
+
+
+def test_commit_identities_are_scanned_except_the_configured_own_identity(leakrepo):
+    base = _commit_all(leakrepo, "base") if (leakrepo / "x").write_text("x") else None
+    env = _env(GIT_AUTHOR_NAME="Bob", GIT_AUTHOR_EMAIL="bob" + "@acmecorp.io")
+    (leakrepo / "y").write_text("y")
+    tip = _commit_all(leakrepo, "foreign author", env=env)
+    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip, base), _scanner(leakrepo))
+    assert any(f.where.startswith("commit %s identity" % tip[:10]) and f.rule == "email" for f in found)
+    (leakrepo / "z").write_text("z")
+    own = _commit_all(leakrepo, "own identity (dev at example.com is exempt by shape anyway)")
+    git(leakrepo, "config", "user.email", "me" + "@personal-mail.io")
+    (leakrepo / "w").write_text("w")
+    own2 = _commit_all(leakrepo, "configured identity")
+    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, own2, own), _scanner(leakrepo))
+    assert [f for f in found if "identity" in f.where] == []
+
+
+def test_non_ascii_file_names_are_scanned_unescaped(leakrepo, tmp_path):
+    deny = tmp_path / "deny.txt"
+    deny.write_text("acme\n汉字\n")
+    (leakrepo / "汉字.txt").write_text("x\n")
+    git(leakrepo, "add", "-A")
+    found = G.scan_staged(str(leakrepo), _scanner(leakrepo))
+    assert any(f.rule == "denylist deny.txt:2" for f in found)
+
+
+@pytest.mark.guard
+@pytest.mark.parametrize("text", [
+    'GITHUB_TOKEN="' + "Zq9x" * 5 + '"',
+    "MY_API_KEY = '" + "Zq9x" * 5 + "'",
+    'DB_PASSWORD="' + "Zq9x7" * 3 + '"',
+    "export API_KEY=" + "Zq9x" * 5,
+    "client_secret: " + "Zq9x" * 5,
+])
+def test_credential_assignment_common_shapes(text):
+    assert "credential-assignment" in rules_hit(text)
+
+
+@pytest.mark.guard
+@pytest.mark.parametrize("text", [
+    "TOKEN_URL = 'https://auth.example.com/token'", "token = make_token(request)", "password = None",
+    "api_key = os_environ_lookup", "self.token = token", "API_KEY=${API_KEY}",
+])
+def test_credential_assignment_leaves_code_alone(text):
+    assert "credential-assignment" not in rules_hit(text)
+
+
+@pytest.mark.guard
+def test_plain_terms_match_camel_case_parts():
+    s = Scanner(D.parse("acme"), builtin=False)
+    hit = lambda t: bool(s.scan_line(t))  # noqa: E731
+    assert hit("AcmeClient") and hit("myAcmeThing") and hit("ACME_API") and hit("acmeApi")
+    assert not hit("acmesoft") and not hit("Acmesoft") and not hit("diacme")
+
+
+def test_nested_annotated_tags_are_all_scanned(leakrepo):
+    sha = _commit_all(leakrepo, "base") if (leakrepo / "x").write_text("x") else None
+    git(leakrepo, "tag", "-a", "inner", "-m", "acme inner", sha)
+    git(leakrepo, "tag", "-a", "outer", "-m", "outer", "inner")
+    outer = git(leakrepo, "rev-parse", "outer").stdout.strip()
+    git(leakrepo, "update-ref", "refs/remotes/origin/main", sha)
+    found = G.scan_push(str(leakrepo), "refs/tags/outer %s refs/tags/outer %s\n" % (outer, "0" * 40),
+                        _scanner(leakrepo))
+    assert any(f.where.startswith("tag ") for f in found)

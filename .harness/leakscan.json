@@ -1,4 +1,4 @@
 {
-  "_doc": "Allowlist for BUILT-IN leak shapes only (regexes matched against the flagged text). A private denylist term can never be allowlisted. Keep this list short and every entry public.",
+  "_doc": "Allowlist for BUILT-IN leak shapes only: literal values, each exempting exactly that flagged text (no regexes). Hooks read the version committed in what they judge, not the working tree. A private denylist term can never be allowlisted. Keep this list short and every entry public.",
   "allow": []
 }

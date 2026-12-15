@@ -1,6 +1,7 @@
 # Leak denylist TEMPLATE. Copy it OUTSIDE every repository, e.g.
 #   ~/.config/agent-dev-harness/leak-denylist.txt   (the default location, see HARNESS_PRIVATE_DIR)
-# or point HARNESS_LEAK_DENYLIST at it. Never commit the filled-in copy to a public repo.
+# or point HARNESS_LEAK_DENYLIST at it (in your shell profile). A file inside any git work tree is
+# refused. Never commit the filled-in copy anywhere public.
 #
 # The leak gate (pre-commit, commit-msg, pre-push) blocks any commit or push whose content, file
 # names, commit messages or tag names match a line below. A missing file blocks too; an empty file
@@ -8,7 +9,8 @@
 #
 # One entry per line:
 #   acme                  plain term: case-insensitive, whole word (letters/digits may not touch it;
-#                         _ - / . are boundaries, so it also catches acme_api, acme-web, acme.example)
+#                         _ - / . and camelCase steps are boundaries, so it also catches acme_api,
+#                         acme-web, acme.example, AcmeClient, myAcmeThing)
 #   cs:Swift              case-sensitive whole word - for names that are also everyday words
 #   re:\bacme[-_ ]?pay\b  Python regex, case-insensitive; (?-i:...) for case-sensitive parts
 # Non-ASCII terms match as plain substrings.

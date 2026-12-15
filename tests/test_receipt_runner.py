@@ -124,3 +124,10 @@ def test_budget_reserves_time_for_later_legs():
                                             (2, "segfault", "error")])
 def test_classify_exit(rcode, err, kind):
     assert C.classify_exit(rcode, "", err) == kind
+
+
+def test_cheap_globs_use_path_globs_not_fnmatch():
+    # fnmatch's "*" crosses "/" (docs/pitfalls/core/fnmatch-star-crosses-directories.md)
+    assert R.only_cheap(["docs/a.md"], ["docs/*"])
+    assert not R.only_cheap(["docs/sub/a.py"], ["docs/*"])
+    assert R.only_cheap(["docs/sub/a.md", "README.md"], ["docs/**", "**/*.md"])

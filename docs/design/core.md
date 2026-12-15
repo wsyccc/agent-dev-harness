@@ -38,7 +38,8 @@ without a second, collision-prone top-level package name.
 - `python -m harness config` prints resolved values and where each came from, and lists unknown
   names found in the env file.
 - `HARNESS_PRIVATE_DIR` is the home of deployment-private files (leak denylist, split rules);
-  it must be outside every repository.
+  it must be outside every repository. It and `HARNESS_LEAK_DENYLIST` are `env_only`: a `.env`
+  inside the checkout (which an agent can write) must not be able to redirect the leak gate.
 
 ## 3. Plugins (`harness/core/plugins.py`)
 

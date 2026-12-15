@@ -13,8 +13,13 @@ Families (details and the reasoning in the module docstring):
 3. per-invocation hooks-path redirection (`-c core.hooksPath=…`, `--config-env`,
    `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_KEY_<n>`);
 4. **persistent** redirection: `git config [set] core.hooksPath <dir>` where `<dir>` is not one of
-   `allowed_hooks_paths` (default `githooks`), and `--unset` / `unset` of the key. Reading the key
-   (`--get`, `get`, or the bare key) is allowed — `devtools/setup-dev` and humans check it.
+   `allowed_hooks_paths` (default `githooks`); `--unset` / `unset` of the key; removing or renaming
+   the `[core]` section; setting `include.path` / `includeIf.<cond>.path` (an included file can set
+   the hooks path). Reading (`--get`, `get`, `--list`, or the bare key) is allowed —
+   `devtools/setup-dev` and humans check it.
+
+Callers can extend family 2 per repo (`extra_envs`): this repo's bash gate treats setting the leak
+gate's own configuration inline on a commit / push as disabling it.
 
 Lexing failure -> allow with a trace (a gate that deadlocks innocent commits is worse); a positive
 verdict always blocks; there is no escape hatch.
@@ -31,7 +36,9 @@ The conservative lexer both gates (and the read gate) share. Here-docs, `$( … 
 
 ## 4. `gates/readgate.py` — read before you write
 
-Generic logic; the repo supplies `wanted(rel) -> [docs]`. What counts as a read, the subagent
+Generic logic; the repo supplies `wanted(rel) -> [docs]`. A Bash reader counts only when its
+output is neither piped onward nor redirected (`cat f | head`, `cat f > /dev/null` are not reads;
+`cat f 2>/dev/null` is). What counts as a read, the subagent
 transcript rule, the "only real tool calls" rule and the nested-worktree rule are in the module
 docstring. This repo wires it in `devtools/hooks/read_gate.py` with `devtools/lib/kb.py`
 (see `dev-gates.md`).

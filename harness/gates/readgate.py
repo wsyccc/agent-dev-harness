@@ -9,8 +9,10 @@ What counts as having read a document (:func:`read_in_transcript`):
 * a ``Read`` tool call on that file with no ``offset`` / ``limit``, or ``offset <= 1`` and a
   ``limit`` that covers every line;
 * a Bash command whose command word is a whole-file reader (``cat``, ``bat``, ``nl``, ``less``,
-  ``more``, ``view``) with the file as an argument. Merely *mentioning* the path does not count:
-  ``grep x AGENTS.md``, ``head -5 AGENTS.md`` and ``sed -i … AGENTS.md`` did not read it.
+  ``more``, ``view``) with the file as an argument, and whose output is neither piped onward nor
+  redirected. Merely *mentioning* the path does not count: ``grep x AGENTS.md``,
+  ``head -5 AGENTS.md``, ``sed -i … AGENTS.md``, ``cat AGENTS.md | head`` and
+  ``cat AGENTS.md > /dev/null`` did not read it.
 
 Three rules that came from real misfires and must stay:
 
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from . import shellsplit
@@ -133,14 +136,23 @@ def read_covers_file(inp: dict, path: str) -> bool:
     return n is not None and lim >= n
 
 
+_STDOUT_REDIR = re.compile(r"^(?:1?>>?|&>>?|>\|)")
+
+
 def bash_full_reads(cmd: str, cwd: str) -> Set[str]:
-    """Realpaths a Bash command prints in full. Lexing failure -> empty set (= not read)."""
+    """Realpaths a Bash command prints in full. A reader whose stdout is piped onward or redirected
+    (``cat f | head``, ``cat f > /dev/null``) did not show the file. Lexing failure -> empty set."""
     out: Set[str] = set()
     try:
-        segs = shellsplit.segments(cmd or "")
+        items = shellsplit.stream(cmd or "")
     except shellsplit.LexError:
         return out
-    for seg in segs:
+    for i, (kind, seg) in enumerate(items):
+        if kind != "seg":
+            continue
+        nxt = items[i + 1][1] if i + 1 < len(items) else None
+        if nxt in ("|", "|&") or any(_STDOUT_REDIR.match(t) for t in seg):
+            continue
         _, toks = shellsplit.split_prefix(seg)
         if not toks or os.path.basename(toks[0]) not in FULL_READERS:
             continue

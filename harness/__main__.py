@@ -114,18 +114,22 @@ def _leak_scan(a) -> int:
     from .leakguard import denylist as D
     from .leakguard import gitscan as G
     from .leakguard.hook import make_scanner
-    from .leakguard.scan import dedupe, render
+    from .leakguard.scan import dedupe, load_allow_file, render
     try:
         scanner = make_scanner(a.repo, builtin_only=a.builtin_only)
         found = []
         for rev in a.tree:
-            found += G.scan_tree(a.repo, rev, scanner)
+            found += G.scan_tree(a.repo, rev, scanner.with_allow(G.allow_at(a.repo, rev)))
         if a.commits:
+            s = scanner.with_allow(G.allow_at(a.repo, "HEAD"))
+            ident = G.own_identity(a.repo)
             for sha in G._text(G._git(a.repo, "rev-list", "--reverse", *a.commits)).split():
-                found += G.scan_commit(a.repo, sha, scanner)
-        for path in a.file:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                found += scanner.scan_text(f.read(), path)
+                found += G.scan_commit(a.repo, sha, s, exempt_identity=ident)
+        if a.file:
+            s = scanner.with_allow(load_allow_file(a.repo))
+            for path in a.file:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    found += s.scan_text(f.read(), path)
     except (D.DenylistError, ValueError, OSError, G.GitError) as e:
         print("leak-scan: cannot judge: %s" % e, file=sys.stderr)
         return 2

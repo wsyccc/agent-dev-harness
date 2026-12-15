@@ -3,7 +3,8 @@
 ## Unreleased
 
 Layout and safety groundwork for publishing more of the harness. **Breaking for importers**: module
-paths changed (no runtime behaviour of the moved modules changed).
+paths changed, and a few behaviours changed with them (listed below: configuration-driven defaults,
+a required code-host login, a renamed environment key, path-glob semantics for `cheap_globs`).
 
 - **Layout**: `harness/core/` (statestore, atomicio, flockwait, ratelimit, cardid, tracker seam,
   new config / plugins / pathglob), `harness/dispatch/` (agents + `feature/` pipeline),
@@ -25,6 +26,8 @@ paths changed (no runtime behaviour of the moved modules changed).
 - **Leak gate**: `harness.leakguard` — built-in shapes + private denylist (outside the repo), on
   pre-commit, commit-msg and pre-push (full pushed tree + every new commit), CI with gitleaks.
   A missing denylist blocks commits and pushes: create it from `examples/private/leak-denylist.txt`.
+- **`cheap_globs`** in `.harness/prepush.json` are path globs now (`*` stays inside one directory,
+  `**` spans directories); the defaults are `docs/**` and `**/*.md`.
 - **Release tags** checked on push (`vX.Y.Z` = `__version__`, changelog heading, on remote main).
 - **Gates**: `git config core.hooksPath <other>` / `--unset` is a hook bypass; new generic read gate
   `harness.gates.readgate`.

@@ -54,6 +54,10 @@ def test_unread_is_denied_and_deny_text_lists_files(repo, tmp_path):
     ([("Bash", {"command": "grep x AGENTS.md GUIDE.md"})], False),
     ([("Bash", {"command": "head -5 AGENTS.md && cat GUIDE.md"})], False),
     ([("Bash", {"command": "cd /tmp && cat AGENTS.md GUIDE.md"})], None),   # relative to payload cwd
+    ([("Bash", {"command": "cat AGENTS.md GUIDE.md | head -1"})], False),    # piped away: not read
+    ([("Bash", {"command": "cat AGENTS.md GUIDE.md > /dev/null"})], False),  # redirected: not read
+    ([("Bash", {"command": "cat AGENTS.md GUIDE.md >>out.txt"})], False),
+    ([("Bash", {"command": "cat AGENTS.md GUIDE.md 2>/dev/null"})], True),   # only stderr redirected
 ])
 def test_what_counts_as_reading(repo, tmp_path, calls, ok):
     calls = [(n, dict(i, file_path=str(repo / i["file_path"])) if "file_path" in i else i) for n, i in calls]
@@ -106,6 +110,9 @@ def test_repo_read_gate_requires_area_doc_for_code(tmp_path):
 @pytest.mark.parametrize("cmd,rc", [
     ("git push " + "--no-" + "verify", 2),
     ("git config core.hooksPath /tmp/nohooks", 2),
+    ("HARNESS_LEAK_DENYLIST=/tmp/empty.txt git push origin HEAD:main", 2),
+    ("export HARNESS_PRIVATE_DIR=/tmp/x; git commit -m msg", 2),
+    ("HARNESS_LEAK_DENYLIST=/tmp/x .venv/bin/python -m pytest -q", 0),     # not a commit / push
     ("git push origin HEAD:main 2>&1 | tail -3", 2),
     ("git config core.hooksPath githooks", 0),
     (".venv/bin/python -m pytest -q | tail -3", 0),

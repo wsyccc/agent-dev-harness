@@ -6,7 +6,8 @@ ranges). Placeholders are recognised by *shape*, so docs and tests can show real
 without an allowlist entry:
 
 * email: domains ``example.com|org|net``, ``*.example``, ``*.test``, ``*.invalid``, ``*.localhost``,
-  GitHub ``noreply`` addresses, and the ``git@`` login of SSH remotes;
+  GitHub ``noreply`` addresses, and the ``git@`` login of SSH remotes on public forges
+  (``git@<private host>`` names a private host and is a finding);
 * IPv4: use the documentation ranges ``192.0.2.0/24``, ``198.51.100.0/24``, ``203.0.113.0/24`` —
   they are not private ranges, so they never match;
 * home paths: ``/Users/<you|me|user|username|example|runner|name>`` and the same under ``/home``;
@@ -38,9 +39,14 @@ def _placeholder(m: "re.Match") -> bool:
     return bool(_PLACEHOLDER.search(m.group(0)))
 
 
+_PUBLIC_FORGES = frozenset({"github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "ssh.dev.azure.com"})
+
+
 def _safe_email(m: "re.Match") -> bool:
     local, _, domain = m.group(0).rpartition("@")
-    return local.lower() == "git" or bool(_SAFE_EMAIL_DOMAIN.search(domain))
+    if local.lower() == "git" and domain.lower() in _PUBLIC_FORGES:
+        return True
+    return bool(_SAFE_EMAIL_DOMAIN.search(domain))
 
 
 @dataclass(frozen=True)
@@ -75,9 +81,14 @@ RULES: Tuple[Rule, ...] = (
     _r("webhook-url", SECRET,
        r"https://(?:hooks\.slack\.com/services|discord(?:app)?\.com/api/webhooks)/[A-Za-z0-9/_-]{16,}"
        r"|/open-apis/bot/v2/hook/[0-9a-fA-F-]{16,}|\bapi\.day\.app/[A-Za-z0-9]{10,}"),
+    # NAME = value where NAME ends in a credential word (GITHUB_TOKEN, MY_API_KEY, client_secret …):
+    # a quoted value of 12+ chars, or an unquoted 16+ char token mixing letters and digits (so code
+    # such as `token = make_token(x)` or `password = None` is not a finding).
     _r("credential-assignment", SECRET,
-       r"(?i)\b(?:api[_-]?key|secret(?:[_-]?key)?|access[_-]?key|auth[_-]?token|token|passw(?:or)?d)\b"
-       r"[\"']?\s*[:=]\s*[\"'][^\"'\s]{12,}[\"']", exempt=_placeholder),
+       r"(?i)\b[A-Za-z0-9_]*?(?:api[_-]?key|secret(?:[_-]?key)?|access[_-]?key|auth[_-]?token|token|passw(?:or)?d)\b"
+       r"[\"']?\s*[:=]\s*(?:[\"'][^\"'\s]{12,}[\"']"
+       r"|(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[A-Za-z])[A-Za-z0-9_+/=-]{16,}(?![A-Za-z0-9_+/=(.-]))",
+       exempt=_placeholder),
     _r("url-credentials", SECRET, r"\b[a-z][a-z0-9+.-]*://[^/\s:@\"']+:[^/\s@\"']+@[^\s/\"']+", re.I,
        exempt=_placeholder),
     # ── network ──────────────────────────────────────────────────────────────────────────────

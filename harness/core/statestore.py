@@ -84,9 +84,9 @@ def _describe_owner(lock_path: str) -> str:
 def locked(path: str, *, timeout: Optional[float] = None) -> Iterator[None]:
     """Exclusive lock for a read-modify-write of ``path``. Not re-entrant."""
     lock_path = path + ".lock"
+    t = C.load().float("HARNESS_STATE_LOCK_TIMEOUT_S") if timeout is None else timeout   # before open: no fd leak
     os.makedirs(os.path.dirname(os.path.abspath(lock_path)), exist_ok=True)
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
-    t = C.load().float("HARNESS_STATE_LOCK_TIMEOUT_S") if timeout is None else timeout
     try:
         flockwait.acquire(fd, timeout=t, lock_path=lock_path, error=LockTimeout,
                           timeout_message=lambda w: "waited %.0fs for %s: %s"

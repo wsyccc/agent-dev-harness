@@ -42,6 +42,10 @@ def test_heredoc_is_a_lex_error():
     "git config --unset core.hooksPath",
     "git config unset core.hooksPath",
     "git -C repo config set core.hookspath elsewhere",
+    "git config --remove-section core",
+    "git config --rename-section core old",
+    "git config include.path /tmp/other.gitconfig",          # an included file can set hooksPath
+    "git config --add includeIf.gitdir:~/.path /tmp/x.cfg",
 ])
 def test_bypass_detected(cmd):
     assert gatebypass.hits(cmd), cmd

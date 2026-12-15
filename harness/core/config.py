@@ -56,13 +56,16 @@ KEYS: Tuple[Key, ...] = (
         "/usr/local/bin/python3", kind="path", env_only=True),
     Key("HARNESS_PRIVATE_DIR", "~/.config/agent-dev-harness",
         "Directory for deployment-private files that must never be committed to a public repo "
-        "(the leak denylist, file-split rules). Keep it outside every repository.",
-        "~/.config/agent-dev-harness", kind="path"),
+        "(the leak denylist, file-split rules). Keep it outside every repository. Process "
+        "environment only, like the next key: a `.env` inside the checkout must not be able to "
+        "redirect the leak gate.",
+        "~/.config/agent-dev-harness", kind="path", env_only=True),
     Key("HARNESS_LEAK_DENYLIST", "",
         "Private term list(s) the leak gate blocks on, separated by the OS path separator. Empty = "
         "`$HARNESS_PRIVATE_DIR/leak-denylist.txt`. A missing file blocks commits and pushes; an "
-        "empty file means 'nothing private'. Format: examples/private/leak-denylist.txt.",
-        "~/.config/agent-dev-harness/leak-denylist.txt", kind="paths"),
+        "empty file means 'nothing private'; a file inside a git work tree is refused. Format: "
+        "examples/private/leak-denylist.txt.",
+        "~/.config/agent-dev-harness/leak-denylist.txt", kind="paths", env_only=True),
     Key("HARNESS_PREPUSH_LOCK_TIMEOUT_S", "1800",
         "Seconds a push waits for another push's test run on the same machine before giving up.",
         "1800", kind="int"),

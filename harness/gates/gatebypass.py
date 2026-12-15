@@ -17,7 +17,9 @@ letter of every rule was respected; the intent was not. So the gate checks *inte
    ``--config-env=core.hooksPath=VAR``, ``GIT_CONFIG_PARAMETERS`` / ``GIT_CONFIG_KEY_<n>``;
 4. pointing it elsewhere *persistently*: ``git config [set] core.hooksPath <dir>`` with a value
    that is not one of the repo's own hook directories (``allowed_hooks_paths``, default
-   ``githooks``), or ``--unset`` / ``unset`` of the key. Reading the key is fine.
+   ``githooks``); ``--unset`` / ``unset`` of the key; removing or renaming the whole ``[core]``
+   section; setting ``include.path`` / ``includeIf.<cond>.path`` (an included file can set the
+   hooks path). Reading any of them is fine.
 
 Families 1-3 only judge segments whose git sub-command is push/commit: ``HUSKY=0 npm test`` is fine.
 
@@ -36,6 +38,7 @@ available. There is deliberately **no** escape-hatch env var: an escape hatch be
 from __future__ import annotations
 
 import os
+import re
 from typing import Dict, List, Mapping, Optional, Sequence
 
 from . import shellsplit
@@ -112,6 +115,7 @@ def _hooks_path_in_top(top: List[str]) -> Optional[str]:
 
 _CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--list", "-l", "get", "list"})
 _CONFIG_UNSETS = frozenset({"--unset", "--unset-all", "unset"})
+_CONFIG_SECTION_OPS = frozenset({"--remove-section", "--rename-section", "remove-section", "rename-section"})
 _CONFIG_VALUE_OPTS = frozenset({"-f", "--file", "--blob", "--type", "--default", "--comment", "--value"})
 
 
@@ -125,6 +129,14 @@ def config_hooks_path(args: List[str], allowed: Sequence[str]) -> Optional[str]:
             continue
         words.append(a)
         i += 1
+    if any(w in _CONFIG_READS for w in words):
+        return None
+    lows = [w.lower() for w in words]
+    if any(w in _CONFIG_SECTION_OPS for w in lows) and "core" in lows:
+        return "%s core" % next(w for w in words if w.lower() in _CONFIG_SECTION_OPS)
+    inc = next((w for w in words if re.fullmatch(r"include(?:if\..*)?\.path", w, re.I)), None)
+    if inc:
+        return inc
     keys = [j for j, w in enumerate(words) if w.lower() == HOOKS_PATH_KEY]
     if not keys:
         return None
