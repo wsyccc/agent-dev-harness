@@ -17,11 +17,11 @@ pipeline runs — and is tested — offline.
 
 | | |
 | --- | --- |
-| Languages | Python (44 files: 36 in `harness/`, 8 in `tests/`), Bash (1 git hook: `githooks/pre-push`) |
-| Size | ~2.9k lines in `harness/` (2,876), ~780 lines of tests |
-| Tests | 70 test functions → 127 collected cases (parametrised); 58 of them carry the `guard` marker; full run ~4 s, no network |
+| Languages | Python (56 files in `harness/`, 14 in `tests/`, plus `devtools/`), POSIX shell (3 git hooks in `githooks/`) |
+| Size | ~4.5k lines in `harness/`, ~1.4k lines of tests |
+| Tests | 112 test functions → 240 collected cases (parametrised); 113 of them carry the `guard` marker; full run a few seconds, no network |
 | Runtime deps | none — Python standard library only (`fcntl`, `subprocess`, `dataclasses`, `json`, …) |
-| Dev deps | `pytest` |
+| Dev deps | `pytest`, `pytest-xdist` (`requirements-dev.txt`) |
 | External CLIs (optional, at the seams) | `git`, `gh` (GitHub), `claude` (Claude Code headless), any model CLI for the engine chain |
 | Platforms | macOS / Linux (POSIX `flock`); tested locally on Python 3.13 |
 
@@ -43,13 +43,14 @@ only to *produce*, never to *decide whether to proceed*:
 | --- | --- | --- |
 | Which tickets start this tick? | `pods/scheduler.plan` | `pods/scheduler.run_once` + `FleetIO` |
 | May a new task take this pod? | `pods/occupancy.decide` | the caller's launcher |
-| What does the feature pipeline do next? | `feature/orchestrator.decide` | `feature/executor.Executor.step` |
-| Is this PR clean? | `feature/reviewloop.is_clean` | `feature/reviewloop.ReviewLoop.tick` + `CodeHost` |
+| What does the feature pipeline do next? | `dispatch/feature/orchestrator.decide` | `dispatch/feature/executor.Executor.step` |
+| Is this PR clean? | `review/reviewloop.is_clean` | `review/reviewloop.ReviewLoop.tick` + `CodeHost` |
 | Does this command disable a git hook? | `gates/gatebypass.hits` | `hooks/block_gate_bypass.py` |
 | Does this pipeline hide an exit code? | `gates/pipeverdict.swallowed_rc` | `hooks/require_pipe_verdict.py` |
 | How much of the suite must this push run? | `prepush/receipt.decide` | `prepush/run.py` + `githooks/pre-push` |
-| Is this pod rate-limited? | `ratelimit.pause_state` | every reader |
-| Is this red test run the machine's fault? | `starvation.diagnose` | pre-push output, `python -m harness explain-failure` |
+| Is this pod rate-limited? | `core/ratelimit.pause_state` | every reader |
+| Is this red test run the machine's fault? | `prepush/starvation.diagnose` | pre-push output, `python -m harness explain-failure` |
+| Would this commit / push leak something private? | `leakguard/scan.Scanner` | `leakguard/gitscan` + `githooks/*` + CI |
 
 ## Architecture
 
@@ -60,23 +61,23 @@ flowchart LR
     OCC["pods.occupancy.decide<br/><i>state leg + live-process leg</i>"] -. guards .-> POD
     subgraph POD["one pod = one card"]
       direction TB
-      D["feature.orchestrator.decide<br/><i>pure state machine</i>"] --> X["feature.executor.Executor.step"]
+      D["dispatch.feature.orchestrator.decide<br/><i>pure state machine</i>"] --> X["dispatch.feature.executor.Executor.step"]
       X -->|spawn_plan| A[("agent A<br/>designer")]
       X -->|spawn_impl| B[("agent B<br/>engineer")]
       X -->|"commit + push<br/>(SubprocessGit)"| G["git hooks"]
-      X -->|review_tick| RL["feature.reviewloop.ReviewLoop"]
+      X -->|review_tick| RL["review.reviewloop.ReviewLoop"]
       RL -->|respond| B
       RL -->|"dispute"| C[("agent C<br/>arbiter")]
       C -->|"binding verdict"| B
     end
-    G --> PP["prepush.run<br/>receipt-scoped tests"]
+    G --> PP["prepush.run<br/>leak gate · release tags · receipt-scoped tests"]
     H["PreToolUse hooks<br/>gatebypass · pipeverdict"] -. "exit 2 = blocked" .-> A & B & C
-    RL <--> CH["CodeHost<br/>GitHubCLI (gh)"]
+    RL <--> CH["CodeHost<br/>plugin: github (gh)"]
     A & B & C --- AR["AgentRunner<br/>ClaudeCodeRunner"]
     SS[("statestore<br/>flock + atomic publish")] --- X & RL
 ```
 
-The model-call fallback chain (`runner/chain.py`) is a separate, self-contained entry point for
+The model-call fallback chain (`models/chain.py`) is a separate, self-contained entry point for
 "ask a model" calls; it is not wired into the feature pipeline, which talks to agents through the
 `AgentRunner` seam.
 
@@ -110,14 +111,16 @@ The model-call fallback chain (`runner/chain.py`) is a separate, self-contained 
 | Technology | How it is used here |
 | --- | --- |
 | **Python 3, standard library only** | Everything in `harness/`. No runtime dependencies, so the gates and hooks can run in any repo's environment without installing anything. |
-| **`fcntl.flock` + `os.replace`** | `flockwait.py` is the single bounded lock-wait loop (only `EAGAIN` is retried; other `OSError`s propagate). `atomicio.py` publishes files via a same-directory, pid+thread-unique hidden tmp and `os.replace`, preserving the target's permission bits. `statestore.py` combines the two into the only read-merge-write path for state JSON. |
+| **`fcntl.flock` + `os.replace`** | `core/flockwait.py` is the single bounded lock-wait loop (only `EAGAIN` is retried; other `OSError`s propagate). `core/atomicio.py` publishes files via a same-directory, pid+thread-unique hidden tmp and `os.replace`, preserving the target's permission bits. `core/statestore.py` combines the two into the only read-merge-write path for state JSON. |
 | **JSON / JSONL files as state** | `state.json` per pod, `feature_state.json` per feature, `queue.json` for the scheduler, append-only JSONL ledgers for test receipts and model-call receipts. |
-| **git** | Pre-push hook (`githooks/pre-push`, Bash) + `prepush/run.py`: ancestry checks (`merge-base --is-ancestor`), diff scoping, and a throwaway `git worktree` to test the exact pushed commit. |
+| **git** | Hooks (`githooks/`: pre-commit, commit-msg, pre-push) + `prepush/run.py` + `leakguard/gitscan.py`: leak scan of what is committed and pushed, ancestry checks (`merge-base --is-ancestor`), diff scoping, and a throwaway `git worktree` to test the exact pushed commit. |
 | **Claude Code hooks** | `harness/hooks/*.py` implement the `PreToolUse` contract (JSON on stdin, exit 2 + stderr = deny). Example wiring: `harness/hooks/settings.example.json`. |
-| **Claude Code headless** | `feature/agents.ClaudeCodeRunner` runs `claude -p … --output-format json [--resume <session>]`, detects usage/rate limits and extracts the agent's fenced-JSON contract. |
-| **GitHub via `gh`** | `feature/codehost.GitHubCLI`: paginated REST for comments/reviews/commits plus one GraphQL query for review-thread resolution state and `reviewDecision`. |
-| **Any model CLI** | `runner/chain.CommandEngine` wraps an arbitrary CLI (prompt as argv or stdin) as an engine in a fallback chain. |
-| **pytest** | 127 cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
+| **Claude Code headless** | `dispatch/agents.ClaudeCodeRunner` runs `claude -p … --output-format json [--resume <session>]`, detects usage/rate limits and extracts the agent's fenced-JSON contract. |
+| **GitHub via `gh`** | plugin `plugins/codehost/github.GitHubCLI`: paginated REST for comments/reviews/commits plus one GraphQL query for review-thread resolution state and `reviewDecision`. |
+| **Configuration** | `core/config.py`: one registry of keys (default, purpose, example); environment > `.env` > default; `.env.example` is generated from it. |
+| **Any model CLI** | `models/chain.CommandEngine` wraps an arbitrary CLI (prompt as argv or stdin) as an engine in a fallback chain. |
+| **GitHub Actions** | `.github/workflows/ci.yml`: gitleaks over the full history, the built-in leak shapes over tree and commits, the suite on three Python versions. |
+| **pytest** | 240 cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
 
 ## Highlights
 
@@ -134,19 +137,19 @@ The model-call fallback chain (`runner/chain.py`) is a separate, self-contained 
   occupied; an unreadable `state.json` means occupied; a process probe that cannot see working
   directories returns a distinct `probe_uncertain` kind and exit code, because "someone is working,
   stay quiet" must never be the silent result of a broken probe.
-- **Design → plan → implement → review on one rolling PR** — `harness/feature/`. The orchestrator
+- **Design → plan → implement → review on one rolling PR** — `harness/dispatch/feature/`. The orchestrator
   is a total, pure `decide(state) -> action`; the executor only executes. Agent roles are separated:
   A designs and plans (stateless — its position *is* `design.md`), B implements and answers review
   (its session is resumed so it keeps context across rounds), C arbitrates.
-- **Review loop with arbitration** — `harness/feature/reviewloop.py`, `harness/feature/arbiter.py`.
+- **Review loop with arbitration** — `harness/review/reviewloop.py`, `harness/review/arbiter.py`.
   B is told not to trust the reviewer blindly. When B and the approved design genuinely disagree,
   B emits an `escalate` entry; C sees the design position, B's position and the disputed point,
   may gather its own read-only evidence, and returns a binding `{verdict, rationale, evidence}`.
   Applying the verdict is a separate B turn, and the whole exchange still counts as one review round.
-- **Self-healing push loop** — `harness/feature/executor.py`. A pre-commit / pre-push rejection is
+- **Self-healing push loop** — `harness/dispatch/feature/executor.py`. A pre-commit / pre-push rejection is
   not an error to retry blindly: the hook output is passed back to B with "fix exactly this (never
   skip hooks)", bounded by `MAX_IMPL_PUSH_ATTEMPTS`.
-- **Failure output that does not mislead the agent** — `harness/starvation.py`. "Many test files
+- **Failure output that does not mislead the agent** — `harness/prepush/starvation.py`. "Many test files
   failed, zero test cases failed, and esbuild/OOM/worker died" is diagnosed as resource starvation
   ("retry; this is NOT your code") only when *both* signals are present; the mass-failure shape
   alone is also what a broken shared import looks like, and telling an agent to "just retry" there
@@ -169,6 +172,14 @@ The model-call fallback chain (`runner/chain.py`) is a separate, self-contained 
   known statically (`HUSKY=$X git push`) is blocked, because that variable has no reason to exist
   except to disable the gate. There is no escape-hatch variable: an escape hatch becomes the default
   path.
+- **Nothing private leaves the machine** — `harness/leakguard/`. Commits and pushes are scanned for
+  secrets, private network addresses, personal emails, chat-tool ids, home paths and a private
+  denylist of names kept *outside* the repo; a push scans the full pushed tree plus every new
+  commit, so content added and removed inside one push is still caught. A missing denylist blocks
+  ("cannot judge" is not "clean"), and findings are printed masked because CI logs are public too.
+- **Read before you write** — `harness/gates/readgate.py`. A Write/Edit hook checks the session
+  transcript: the repo's guides must have been read in full (a `grep` that mentions the file does
+  not count; only real tool calls count, so the deny message itself cannot satisfy the gate).
 - **Exit codes that cannot be swallowed** — `harness/gates/pipeverdict.py`. `git push … 2>&1 | tail`
   exits with `tail`'s status, so a rejected push was reported as success. Three narrowly defined
   families, keyed on *where the verdict lives*: rc-only heads (`git push`, `npm run`) anywhere but
@@ -184,7 +195,7 @@ The model-call fallback chain (`runner/chain.py`) is a separate, self-contained 
   `test_prepush_tests_the_pushed_commit_not_the_dirty_worktree`).
 - **The executor cannot skip hooks either** — `SubprocessGit.commit_push` has no code path that adds
   `--no-verify`; hook output comes back as data for the next agent turn.
-- **Writes that read back** — `harness/tracker/local_json.py` verifies a status write by reading it
+- **Writes that read back** — `harness/plugins/tracker/local_json.py` verifies a status write by reading it
   back and raises if it did not stick; `statestore.merge` can only touch the keys it was given, so
   no writer can drop unrelated fields (it was written after one of eight ad-hoc writers replaced a
   whole state file).
@@ -206,7 +217,7 @@ The model-call fallback chain (`runner/chain.py`) is a separate, self-contained 
   the pipe rules were narrowed to three families instead of "any pipeline from a test runner". The
   test tables in `tests/test_gates.py` pin both sides: the commands that must be blocked and the
   ones that must stay allowed.
-- **Receipts for model calls** — `harness/runner/chain.py` appends one JSONL row per call: which
+- **Receipts for model calls** — `harness/models/chain.py` appends one JSONL row per call: which
   engine answered, why the others did not (cooldown, budget, rate limit, auth, invalid output) and
   how long each leg took — the raw material for re-ordering the chain later.
 
@@ -218,13 +229,15 @@ The model-call fallback chain (`runner/chain.py`) is a separate, self-contained 
   nothing succeeds the receipt says `failed` with every attempt listed; it never silently falls
   back to a default model.
 - **Small seams for everything external** — `IssueTracker`, `CodeHost`, `AgentRunner`, `GitOps`,
-  `FleetIO` and `Engine` are tiny protocols. `tests/test_feature.py` drives the whole pipeline —
+  `FleetIO` and `Engine` are tiny protocols; implementations that talk to a third-party tool are
+  plugins under `harness/plugins/`, selected by configuration (`HARNESS_TRACKER=local_json`, or any
+  `module:attr`) and imported only when selected. `tests/test_feature.py` drives the whole pipeline —
   design review → plan → implement → hook-rejected push → fix → review → arbitration →
   `feature_done` — with in-memory fakes.
 
 ### LLMs in production: the unglamorous parts
 
-- **Classified failures** — `runner/chain.classify_exit` separates `rate_limited` (engine goes into
+- **Classified failures** — `models/chain.classify_exit` separates `rate_limited` (engine goes into
   a cooldown persisted to a shared JSON file, honouring `retry_after_s`), `auth`, `error`,
   `timeout`, `invalid_output` (fails the caller's validator) and `cancelled`. Cancellation **stops**
   the chain: a user's Ctrl-C must not cascade into three more vendors. An engine that raises is a
@@ -246,12 +259,12 @@ The model-call fallback chain (`runner/chain.py`) is a separate, self-contained 
 
 ### Standards others can build on
 
-- **One parser per concept** — `harness/cardid.py` replaced a regex copy-pasted into about six
+- **One parser per concept** — `harness/core/cardid.py` replaced a regex copy-pasted into about six
   consumers (branch guard, PR-body linker, launcher, status write-back …). Card ids are `<n>` or
   `<n>-<k>` (child cards); branches are `bug|feature|hotfix/<card>`; child cards resolve to the root
   issue for tracker writes, and `tracker_status_target` refuses to mark a root done from a child.
 - **Docs next to the decision** — each module's docstring states the incident it came from, the
-  invariant it enforces and the failure direction it chose; `feature/schema.py` keeps every status
+  invariant it enforces and the failure direction it chose; `dispatch/feature/schema.py` keeps every status
   string and loop bound in one place, and the tests deliberately assert literal strings so an
   accidental constant edit goes red.
 
@@ -265,65 +278,85 @@ The model-call fallback chain (`runner/chain.py`) is a separate, self-contained 
   `test_concurrent_merges_lose_nothing` hammers `statestore.merge` from four threads.
 - **Offline by construction.** Every external system sits behind a protocol with a fake in the
   tests; the suite runs in ~4 s.
-- **A guard subset.** Tests marked `guard` (card ids, gates — 58 cases) are what the pre-push gate
+- **A guard subset.** Tests marked `guard` (card ids, gates, leak rules — 113 cases) are what the pre-push gate
   runs when a green full-suite receipt already covers the change.
-- **This repo eats its own cooking.** `githooks/pre-push` + `.harness/prepush.json` gate pushes to
-  this repository.
+- **This repo eats its own cooking.** Its own git hooks run the leak gate and the suite, its
+  `.claude/settings.json` wires the read gate and the command gates for agents working on it, and
+  `AGENTS.md` / `REVIEW_GUIDE.md` / `docs/` are the knowledge base those gates point at.
 
 ## Repo map
 
 | Path | What it is |
 | --- | --- |
+| `harness/core/` | Config registry, plugin resolution, `statestore` / `atomicio` / `flockwait`, `ratelimit`, `cardid`, `pathglob`, the `IssueTracker` seam |
 | `harness/pods/` | DAG scheduler over a pod fleet (`scheduler.py`) and the shared occupancy verdict (`occupancy.py`) |
-| `harness/feature/` | Feature pipeline: state schema, pure orchestrator, executor, review loop, arbiter, agent and code-host seams |
-| `harness/gates/` | Pure command verdicts: hook bypass, swallowed exit codes, and the conservative shell lexer they share |
+| `harness/dispatch/` | Agent seam (`agents.py`) and the feature pipeline (`feature/`: state schema, pure orchestrator, executor) |
+| `harness/review/` | Review loop, arbiter, `CodeHost` seam |
+| `harness/models/` | Engine fallback chain with budgets, cooldowns and receipts |
+| `harness/gates/` | Pure command verdicts (hook bypass, swallowed exit codes), the shell lexer they share, the read gate |
 | `harness/hooks/` | Claude Code `PreToolUse` hooks wrapping the gates, plus an example `settings.json` |
-| `harness/prepush/` | Receipt ledger and scope decision (`receipt.py`), hook entry point (`run.py`) |
-| `harness/runner/` | Engine fallback chain with budgets, cooldowns and receipts |
-| `harness/tracker/` | `IssueTracker` protocol and a file-backed reference implementation |
-| `harness/*.py` | Shared infrastructure: `statestore`, `atomicio`, `flockwait`, `ratelimit`, `starvation`, `cardid`, CLI (`__main__`) |
-| `githooks/pre-push` | Bash pre-push hook (stdin drain, interpreter check, hands off to `prepush.run`) |
-| `.harness/prepush.json` | Full / guard commands and cheap-path globs for this repo |
-| `examples/queue.json` | A five-ticket queue (parallel, dependent, multi-dependency, dangling) for the `plan` CLI |
-| `tests/` | 127 pytest cases, no network |
+| `harness/prepush/` | Pre-push entry point (`run.py`), receipts and scope (`receipt.py`), release tags, starvation diagnosis |
+| `harness/leakguard/` | Leak gate: built-in rules, private denylist, scanner, git collection, hook entry points; split classifier |
+| `harness/plugins/` | `tracker/local_json`, `codehost/github` |
+| `harness/knowledge/`, `harness/board/` | Reserved for the knowledge engines and the card board |
+| `githooks/` | `pre-commit`, `commit-msg` (leak gate), `pre-push` (leak gate, release tags, tests) |
+| `devtools/` | This repo's dev contract: `setup-dev`, hook wrappers for agents, knowledge-base routing (`kb`) |
+| `docs/` | Knowledge base: index, one design doc per area, pitfalls |
+| `.env.example` | Every configuration key with its purpose and an example (generated) |
+| `.harness/` | Pre-push scope config, leak allowlist |
+| `examples/` | `quickstart/` (runs without credentials), `private/` (templates for the private denylist and split rules) |
+| `tests/` | 240 pytest cases, no network |
 
 ## Getting started
 
-Requires Python 3 and `pytest`; nothing else is installed.
+Requires Python 3.10+; development needs `pytest` and `pytest-xdist`, the harness itself nothing.
 
 ```bash
-python3 -m pytest -q                                   # 127 passed in ~4 s, offline
-python3 -m pytest -q -m guard                          # the 58-case guard subset
+devtools/setup-dev                                     # .venv, dev deps, git hooks, self-check
+.venv/bin/python -m pytest -q -n 4                     # 240 passed, offline
+.venv/bin/python -m pytest -q -m guard                 # the guard subset
 
 python3 -m harness card bug/1234-2                     # card-id / task-branch parser
-python3 -m harness plan examples/queue.json --idle 2   # dispatches 102 and 103, 104 waits, 105 blocked
+python3 -m harness plan examples/quickstart/queue.json --idle 2   # dispatches 102 and 103, 104 waits, 105 blocked
 python3 -m harness check-cmd "git push 2>&1 | tail -5" # -> blocked, with the reason (exit 2)
 python3 -m harness explain-failure test.log            # resource-starvation diagnosis of a log
+python3 -m harness leak-scan --builtin-only --tree HEAD   # secrets / private shapes in the tree
+python3 -m harness config                              # every configuration key, value and source
 ```
+
+**Leak gate.** The git hooks need a private denylist (names that must never be published). Copy
+`examples/private/leak-denylist.txt` outside the repository — by default
+`~/.config/agent-dev-harness/leak-denylist.txt`, or set `HARNESS_LEAK_DENYLIST` — and fill it in.
+An empty list is accepted; a missing one blocks every commit and push.
+
+**Configuration.** `.env.example` lists every key with its purpose and an example; copy it to
+`.env` (git-ignored) and edit, or set the variables in the environment.
 
 **Gates in Claude Code.** Copy `harness/hooks/settings.example.json` into your
 `.claude/settings.json` and fix the paths. Each hook reads the PreToolUse JSON on stdin and exits 2
-with an explanation when it blocks.
+with an explanation when it blocks. This repo's own wiring (read gate + command gates) is
+`.claude/settings.json` + `devtools/hooks/`.
 
 **Pre-push gate** (this repo, or any repo with `PYTHONPATH` pointing here):
 
 ```bash
 git config core.hooksPath githooks
-# scope config: .harness/prepush.json  (full / guard commands, cheap path globs)
+# scope config: .harness/prepush.json  (full / guard commands, cheap path globs, release keys)
 ```
 
 **Feature pipeline** — needs real infrastructure: the `claude` CLI, `gh` authenticated against a
-repo, a `feature_state.json` created with `harness.feature.state.init(...)` whose `feature_pr` and
+repo, a `feature_state.json` created with `harness.dispatch.feature.state.init(...)` whose `feature_pr` and
 `tasks` you fill in (opening the PR itself is left to the caller), and local checkouts:
 
 ```python
-from harness.feature.agents import ClaudeCodeRunner
-from harness.feature.codehost import GitHubCLI
-from harness.feature.executor import Executor
-from harness.feature.reviewloop import ReviewLoop
+from harness.core.plugins import make_codehost
+from harness.dispatch.agents import ClaudeCodeRunner
+from harness.dispatch.feature.executor import Executor
+from harness.review.reviewloop import ReviewLoop
 
-runner = ClaudeCodeRunner()
-ex = Executor(runner, ReviewLoop(GitHubCLI(self_login="my-bot"), runner))
+runner = ClaudeCodeRunner()                    # HARNESS_CLAUDE_BIN, HARNESS_AGENT_TIMEOUT_S
+host = make_codehost()                         # HARNESS_CODEHOST=github, HARNESS_CODEHOST_LOGIN=my-bot
+ex = Executor(runner, ReviewLoop(host, runner))
 while (r := ex.step("feature_state.json", repo_dirs={"org/app": "/src/app"}))["action"] not in (
         "finalized", "needs_human", "await_human", "halt"):
     print(r)   # a real loop sleeps between ticks while waiting on reviewers
@@ -332,7 +365,7 @@ while (r := ex.step("feature_state.json", repo_dirs={"org/app": "/src/app"}))["a
 **Engine chain:**
 
 ```python
-from harness.runner.chain import CommandEngine, Cooldowns, run_chain
+from harness.models.chain import CommandEngine, Cooldowns, run_chain
 
 engines = [CommandEngine("local", ["my-local-model-cli"]), CommandEngine("vendor", ["claude", "-p"])]
 r = run_chain("Summarise this diff …", engines, purpose="pr-summary", budget_s=300,
@@ -362,9 +395,11 @@ print(r.status, r.engine, r.attempts)
 
 ## What is intentionally not here
 
-Tracker and chat integrations, product repositories' own rules and review guides, deployment,
-production forensics, multi-account model pools and the knowledge base agents read. The seams they
-plugged into are kept.
+Tracker and chat integrations beyond the reference plugins, product repositories' own rules and
+review guides, deployment, production forensics, multi-account model pools and any organisation's
+knowledge content. The seams they plug into are kept, and more of the generic engine is being
+moved here step by step (see `CHANGELOG.md`); private content stays private, enforced by the leak
+gate.
 
 ## Related repos
 
