@@ -1,12 +1,15 @@
 import os
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "devtools", "lib"))
 
 import kb as KB  # noqa: E402
 
 
+@pytest.mark.guard            # docs-only pushes run the guard subset; the lint must be in it
 def test_knowledge_base_structure_is_clean():
     assert KB.scan(ROOT) == [], "\n".join(KB.scan(ROOT))
 

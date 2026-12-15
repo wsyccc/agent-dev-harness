@@ -46,6 +46,19 @@ def test_heredoc_is_a_lex_error():
     "git config --rename-section core old",
     "git config include.path /tmp/other.gitconfig",          # an included file can set hooksPath
     "git config --add includeIf.gitdir:~/.path /tmp/x.cfg",
+    "git -c include.path=/tmp/x.cfg push",                    # per-invocation include
+    "git --config-env=include.path=CFG commit -m x",
+    "git -c includeIf.onbranch:main.path=/tmp/x push",
+    "GIT_CONFIG_KEY_0=include.path GIT_CONFIG_VALUE_0=/tmp/x GIT_CONFIG_COUNT=1 git push",
+    "GIT_CONFIG_PARAMETERS=\"'include.path'='/tmp/x'\" git push",
+    "git config core.hooksPath get",                          # sets the path to a dir named "get"
+    "git config core.hooksPath list",
+    "HUSKY=0; git push",                                      # bare assignment of an exported var
+    "declare -x HUSKY=0; git push",
+    "typeset -x SKIP=lint; git commit -m x",
+    "bash -c 'git push " + NV + "'",
+    "sh -c \"HUSKY=0 git commit -m x\"",
+    "eval git push " + NV,
 ])
 def test_bypass_detected(cmd):
     assert gatebypass.hits(cmd), cmd
@@ -64,6 +77,9 @@ def test_bypass_detected(cmd):
     "git config --get core.hooksPath",
     "git config get core.hooksPath",
     "git config user.name Dev",
+    "git config --list",
+    "X=1; git status",
+    "bash -c 'git status'",
 ])
 def test_bypass_allowed(cmd):
     assert gatebypass.hits(cmd) == [], cmd

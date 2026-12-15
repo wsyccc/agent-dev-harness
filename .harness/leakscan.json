@@ -1,4 +1,6 @@
 {
-  "_doc": "Allowlist for BUILT-IN leak shapes only: literal values, each exempting exactly that flagged text (no regexes). Hooks read the version committed in what they judge, not the working tree. A private denylist term can never be allowlisted. Keep this list short and every entry public.",
-  "allow": []
+  "_doc": "Allowlist for BUILT-IN leak shapes only: literal values, each exempting exactly that flagged text (no regexes). Hooks read the version committed in what they judge, not the working tree. A private denylist term can never be allowlisted. Keep this list short and every entry public. Current entries: the published commit author identity of this repository (CI has no configured identity to compare commits with).",
+  "allow": [
+    "wsyccc@hotmail.com"
+  ]
 }

@@ -120,3 +120,13 @@ def test_repo_read_gate_requires_area_doc_for_code(tmp_path):
 ])
 def test_repo_bash_gate(cmd, rc):
     assert _hook("bash_gate.py", {"tool_name": "Bash", "tool_input": {"command": cmd}})[0] == rc
+
+
+def test_bash_reads_follow_directory_changes(tmp_path):
+    cwd = str(tmp_path / "repo")
+    other = str(tmp_path / "other")
+    want = os.path.realpath(os.path.join(cwd, "AGENTS.md"))
+    assert want in RG.bash_full_reads("cat AGENTS.md", cwd)
+    assert want not in RG.bash_full_reads("cd %s && cat AGENTS.md" % other, cwd)      # another file
+    assert want not in RG.bash_full_reads("cd $SOMEWHERE && cat AGENTS.md", cwd)
+    assert want in RG.bash_full_reads("cd %s && cat ../repo/AGENTS.md" % other, cwd)

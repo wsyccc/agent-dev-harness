@@ -12,7 +12,7 @@ What an agent (or a person) working *on this repo* gets enforced, and where it l
 | Read gate | `devtools/hooks/read_gate.py` | `harness.gates.readgate` + `devtools/lib/kb.py::required_docs` |
 | Bash gate | `devtools/hooks/bash_gate.py` | `harness.gates.gatebypass` (allowed hooks dir `githooks`) + `harness.gates.pipeverdict` |
 | Wiring | `.claude/settings.json` | Write/Edit -> read gate; Bash -> bash gate |
-| Git hooks | `githooks/pre-commit`, `commit-msg`, `pre-push` | leak gate; pre-push also release tags + full suite (`push-gates.md`) |
+| Git hooks | `githooks/pre-commit`, `commit-msg`, `pre-push` | leak gate; pre-push also release tags + tests: full suite, or the guard subset when a green full-suite receipt covers the change (`push-gates.md`) |
 | Knowledge routing + lint | `devtools/lib/kb.py`, `devtools/kb` | areas, routes, required reading, structure lint |
 
 ## setup-dev

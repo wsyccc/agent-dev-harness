@@ -28,7 +28,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Mapping, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 #: The checkout root (the directory that contains the ``harness`` package).
 CHECKOUT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,7 +42,7 @@ class Key:
     help: str
     example: str
     kind: str = "str"        # one of KINDS; "paths" = os.pathsep-separated list
-    env_only: bool = False   # read by shell hooks from the process environment only
+    env_only: bool = False   # taken from the process environment only, never from an env file
 
 
 KEYS: Tuple[Key, ...] = (
@@ -50,10 +50,6 @@ KEYS: Tuple[Key, ...] = (
         "Path of the env file to load instead of `.env` at the checkout root. Must be set in the "
         "process environment (an env file cannot point at itself).",
         "/etc/agent-dev-harness/env", kind="path", env_only=True),
-    Key("PYTHON", "",
-        "Interpreter the pre-push hook runs the gate with. Empty = the checkout's `.venv`, else "
-        "`python3`. It must be a Python 3 that can import pytest, or the push is blocked.",
-        "/usr/local/bin/python3", kind="path", env_only=True),
     Key("HARNESS_PRIVATE_DIR", "~/.config/agent-dev-harness",
         "Directory for deployment-private files that must never be committed to a public repo "
         "(the leak denylist, file-split rules). Keep it outside every repository. Process "
@@ -199,6 +195,16 @@ def load(environ: Optional[Mapping[str, str]] = None) -> Config:
     except FileNotFoundError:
         file_values = {}
     return resolve(env, file_values, file_label=path)
+
+
+def child_env(*, drop: Sequence[str] = (), drop_prefixes: Sequence[str] = (),
+              set_: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
+    """A copy of the process environment for a child process, minus ``drop`` / ``drop_prefixes``,
+    plus ``set_``. The one sanctioned way for other modules to shape a child's environment (they
+    never read ``os.environ`` themselves)."""
+    env = {k: v for k, v in os.environ.items() if k not in drop and not k.startswith(tuple(drop_prefixes))}
+    env.update(set_ or {})
+    return env
 
 
 def private_path(cfg: Config, name: str) -> str:

@@ -32,7 +32,7 @@ without a second, collision-prone top-level package name.
   `Config.raw(name)` raises `KeyError` for unregistered names; typed getters (`int`, `float`,
   `path`, `paths`) raise `ValueError` naming the key.
 - Sources: process environment > env file (`HARNESS_ENV_FILE`, else `.env` at the checkout root)
-  > default. `env_only` keys (read by the shell hooks) are never taken from an env file.
+  > default. `env_only` keys come from the process environment only, never from an env file.
 - `.env.example` is generated: `python -m harness config --example > .env.example`. Tests fail if
   it drifts from `KEYS`, or if any module other than `config.py` reads `os.environ`.
 - `python -m harness config` prints resolved values and where each came from, and lists unknown

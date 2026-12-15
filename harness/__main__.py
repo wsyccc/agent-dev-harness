@@ -121,6 +121,7 @@ def _leak_scan(a) -> int:
         for rev in a.tree:
             found += G.scan_tree(a.repo, rev, scanner.with_allow(G.allow_at(a.repo, rev)))
         if a.commits:
+            G.check_history_view(a.repo)
             s = scanner.with_allow(G.allow_at(a.repo, "HEAD"))
             ident = G.own_identity(a.repo)
             for sha in G._text(G._git(a.repo, "rev-list", "--reverse", *a.commits)).split():

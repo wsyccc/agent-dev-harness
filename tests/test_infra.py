@@ -142,3 +142,15 @@ def test_local_tracker_roundtrip(tmp_path):
 def test_pathglob_star_stays_in_its_segment(path, pattern, ok):
     from harness.core import pathglob
     assert pathglob.match(path, pattern) is ok
+
+
+def test_bad_lock_timeout_does_not_leak_a_file_descriptor(tmp_path, monkeypatch):
+    p = str(tmp_path / "s.json")
+    statestore.merge(p, {}, create_ok=True)
+    monkeypatch.setenv("HARNESS_STATE_LOCK_TIMEOUT_S", "soon")
+    fd_dir = "/dev/fd" if os.path.isdir("/dev/fd") else "/proc/self/fd"
+    before = len(os.listdir(fd_dir))
+    for _ in range(5):
+        with pytest.raises(ValueError):
+            statestore.merge(p, {"a": 1})
+    assert len(os.listdir(fd_dir)) == before

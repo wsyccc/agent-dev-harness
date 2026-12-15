@@ -14,7 +14,9 @@ letter of every rule was respected; the intent was not. So the gate checks *inte
 2. env vars whose only purpose is disabling hooks or checks (``HUSKY=0``, ``SKIP=…`` for the
    pre-commit framework, ``LEFTHOOK=0`` …; extendable per repo);
 3. pointing the hooks directory elsewhere for this invocation: ``git -c core.hooksPath=…``,
-   ``--config-env=core.hooksPath=VAR``, ``GIT_CONFIG_PARAMETERS`` / ``GIT_CONFIG_KEY_<n>``;
+   ``--config-env=core.hooksPath=VAR``, ``GIT_CONFIG_PARAMETERS`` / ``GIT_CONFIG_KEY_<n>`` — and the
+   same four spellings with ``include.path`` / ``includeIf.<cond>.path`` (an included file can set
+   the hooks path);
 4. pointing it elsewhere *persistently*: ``git config [set] core.hooksPath <dir>`` with a value
    that is not one of the repo's own hook directories (``allowed_hooks_paths``, default
    ``githooks``); ``--unset`` / ``unset`` of the key; removing or renaming the whole ``[core]``
@@ -22,6 +24,9 @@ letter of every rule was respected; the intent was not. So the gate checks *inte
    hooks path). Reading any of them is fine.
 
 Families 1-3 only judge segments whose git sub-command is push/commit: ``HUSKY=0 npm test`` is fine.
+Assignments that reach a later push/commit count too: ``export X=…``, ``declare -x`` / ``typeset -x``,
+and a bare ``X=…;`` statement (it changes an already exported variable). ``sh|bash|zsh -c '…'`` and
+``eval …`` are judged on their inner command.
 
 Failure direction — *infrastructure fails open, judgement fails closed*:
 
@@ -46,6 +51,15 @@ from . import shellsplit
 GATED_VERBS = frozenset({"push", "commit"})
 NEUTRAL_VALUES = frozenset({"", "0", "false", "no", "off"})
 HOOKS_PATH_KEY = "core.hookspath"
+_INCLUDE_KEY = re.compile(r"include(?:if\..*)?\.path", re.I)
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_DECLARE = frozenset({"export", "declare", "typeset", "readonly", "local"})
+
+
+def _redirecting_key(key: str) -> bool:
+    """A config key whose value can change where hooks come from."""
+    k = (key or "").strip().strip("'\"")
+    return k.lower() == HOOKS_PATH_KEY or bool(_INCLUDE_KEY.fullmatch(k))
 
 #: name -> (disabling semantics, human description). "truthy": any non-neutral value disables;
 #: "falsy": a neutral value disables (``HUSKY=0``).
@@ -67,11 +81,13 @@ def env_disables(name: str, value: str, table: Mapping[str, tuple]) -> Optional[
     spec = table.get(name)
     if spec is None:
         if name == "GIT_CONFIG_PARAMETERS":
-            if HOOKS_PATH_KEY in (value or "").lower():
+            low = (value or "").lower()
+            if HOOKS_PATH_KEY in low or re.search(r"include(?:if\.[^=]*)?\.path", low):
                 return True
             return None if "$" in (value or "") else False
         if name.startswith("GIT_CONFIG_KEY_"):
-            return (value or "").strip("'\"").lower() == HOOKS_PATH_KEY
+            v = (value or "").strip("'\"")
+            return None if "$" in v else _redirecting_key(v)
         return False
     v = (value or "").strip().strip("'\"")
     if "$" in v or "`" in v:
@@ -108,7 +124,7 @@ def _hooks_path_in_top(top: List[str]) -> Optional[str]:
             val = top[i + 1]
         elif t.startswith("--config-env="):
             val = t.split("=", 1)[1]
-        if val is not None and val.lower().startswith(HOOKS_PATH_KEY + "="):
+        if val is not None and "=" in val and _redirecting_key(val.split("=", 1)[0]):
             return "%s %s" % (t, val) if not t.startswith("--config-env=") else t
     return None
 
@@ -129,20 +145,20 @@ def config_hooks_path(args: List[str], allowed: Sequence[str]) -> Optional[str]:
             continue
         words.append(a)
         i += 1
-    if any(w in _CONFIG_READS for w in words):
+    # Reads: a dashed read option anywhere, or the `get` / `list` sub-command in first position (a
+    # later `get` is a value: `git config core.hooksPath get` sets the path to "get").
+    if any(w.startswith("-") and w in _CONFIG_READS for w in words) or (words and words[0] in ("get", "list")):
         return None
     lows = [w.lower() for w in words]
     if any(w in _CONFIG_SECTION_OPS for w in lows) and "core" in lows:
         return "%s core" % next(w for w in words if w.lower() in _CONFIG_SECTION_OPS)
-    inc = next((w for w in words if re.fullmatch(r"include(?:if\..*)?\.path", w, re.I)), None)
+    inc = next((w for w in words if _INCLUDE_KEY.fullmatch(w)), None)
     if inc:
         return inc
     keys = [j for j, w in enumerate(words) if w.lower() == HOOKS_PATH_KEY]
     if not keys:
         return None
-    if any(w in _CONFIG_READS for w in words):
-        return None
-    if any(w in _CONFIG_UNSETS for w in words):
+    if any(w in _CONFIG_UNSETS for w in words if w.startswith("-")) or words[0] == "unset":
         return "unset core.hooksPath"
     rest = [w for w in words[keys[0] + 1:] if not w.startswith("-")]
     if not rest:
@@ -160,15 +176,33 @@ def hits(cmd: str, *, extra_envs: Optional[Mapping[str, tuple]] = None,
     """
     table = dict(DEFAULT_GATE_ENVS)
     table.update(extra_envs or {})
-    exported: Dict[str, str] = {}
+    return _hits(cmd, table, allowed_hooks_paths, {}, 0)
+
+
+def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[str],
+          exported: Dict[str, str], depth: int) -> List[dict]:
     out: List[dict] = []
     for seg in shellsplit.segments(cmd or ""):
         env, toks = shellsplit.split_prefix(seg)
-        if toks and toks[0] == "export":
+        if not toks:
+            exported.update(env)                       # bare `X=…;` changes an exported X
+            continue
+        if toks[0] in _DECLARE:
             for t in toks[1:]:
-                if "=" in t:
+                if "=" in t and not t.startswith("-"):
                     k, _, v = t.partition("=")
                     exported[k] = v
+            continue
+        inner = None
+        if os.path.basename(toks[0]) in _SHELLS and "-c" in toks[1:-1]:
+            inner = toks[toks.index("-c", 1) + 1]
+        elif toks[0] == "eval":
+            inner = " ".join(toks[1:])
+        if inner is not None:
+            if depth < 3:
+                scoped = dict(exported)
+                scoped.update(env)
+                out.extend(_hits(inner, table, allowed_hooks_paths, scoped, depth + 1))
             continue
         verb, top, args = git_subcommand(toks)
         if verb == "config":

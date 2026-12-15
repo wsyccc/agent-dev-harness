@@ -19,7 +19,7 @@ def test_every_key_is_documented_and_typed():
     assert len(names) == len(set(names))
     for k in C.KEYS:
         assert k.help.strip() and k.example.strip() and k.kind in C.KINDS, k.name
-        assert k.name == "PYTHON" or k.name.startswith("HARNESS_")
+        assert k.name.startswith("HARNESS_")
 
 
 def test_nothing_outside_config_reads_the_environment():
@@ -42,10 +42,11 @@ def test_parse_env_file():
 
 def test_resolve_precedence_and_unknown_and_env_only():
     cfg = C.resolve({"HARNESS_TRACKER": "from_env"},
-                    {"HARNESS_TRACKER": "from_file", "HARNESS_GH_BIN": "gh2", "PYTHON": "/x", "HARNESS_NOPE": "1"})
+                    {"HARNESS_TRACKER": "from_file", "HARNESS_GH_BIN": "gh2", "HARNESS_LEAK_DENYLIST": "/x",
+                     "HARNESS_NOPE": "1"})
     assert cfg.str("HARNESS_TRACKER") == "from_env" and cfg.source["HARNESS_TRACKER"] == "env"
     assert cfg.str("HARNESS_GH_BIN") == "gh2"
-    assert cfg.raw("PYTHON") == ""                  # env-only keys are never taken from a file
+    assert cfg.raw("HARNESS_LEAK_DENYLIST") == ""   # env-only keys are never taken from a file
     assert cfg.unknown == ("HARNESS_NOPE",)
     assert cfg.int("HARNESS_AGENT_TIMEOUT_S") == 3600
 

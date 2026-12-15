@@ -151,9 +151,18 @@ def bash_full_reads(cmd: str, cwd: str) -> Set[str]:
         if kind != "seg":
             continue
         nxt = items[i + 1][1] if i + 1 < len(items) else None
+        _, toks = shellsplit.split_prefix(seg)
+        if toks and toks[0] in ("cd", "pushd"):
+            # follow the directory change; one we cannot know makes relative paths unresolvable
+            dest = toks[1] if len(toks) > 1 else "~"
+            if "$" in dest or "`" in dest or dest == "-" or dest.startswith("-"):
+                cwd = ""
+            else:
+                dest = os.path.expanduser(dest)
+                cwd = dest if os.path.isabs(dest) else (os.path.join(cwd, dest) if cwd else "")
+            continue
         if nxt in ("|", "|&") or any(_STDOUT_REDIR.match(t) for t in seg):
             continue
-        _, toks = shellsplit.split_prefix(seg)
         if not toks or os.path.basename(toks[0]) not in FULL_READERS:
             continue
         for t in shellsplit.strip_redirs(toks[1:]):

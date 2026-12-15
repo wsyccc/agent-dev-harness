@@ -7,7 +7,8 @@ push the gate checks, at the tagged commit:
 2. ``__version__`` in the version file equals ``X.Y.Z``;
 3. the changelog has a ``## X.Y.Z`` heading (what changed and what callers must do);
 4. the commit is already on the remote's release branch (push the branch first, then the tag) —
-   a tag on an unmerged commit pins consumers to code that mainline does not contain.
+   a tag on an unmerged commit pins consumers to code that mainline does not contain. "The remote"
+   is the push URL git hands the hook (it can differ from the fetch URL).
 
 Config keys in ``.harness/prepush.json``: ``version_file`` (default ``harness/__init__.py``),
 ``changelog`` (``CHANGELOG.md``), ``release_branch`` (``main``).
@@ -19,13 +20,19 @@ import subprocess
 from typing import Callable, List, Optional
 
 TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
-_VERSION_RE = re.compile(r"^__version__\s*=\s*[\"']([^\"']+)[\"']", re.M)
+_VERSION_RE = re.compile(r"^__version__\s*=\s*([\"'])([^\"']+)\1[ \t]*(?:#[^\n]*)?$", re.M)
+_ANY_VERSION = re.compile(r"^__version__\s*[:=]", re.M)
 DEFAULTS = {"version_file": "harness/__init__.py", "changelog": "CHANGELOG.md", "release_branch": "main"}
 
 
 def version_of(source: str) -> Optional[str]:
-    m = _VERSION_RE.search(source or "")
-    return m.group(1) if m else None
+    """The one plain ``__version__ = "X"`` line, or None (none, several, or an expression such as
+    ``"1.2.3" + suffix`` — a prefix of the real value must not pass as the version)."""
+    src = source or ""
+    found = _VERSION_RE.findall(src)
+    if len(found) != 1 or len(_ANY_VERSION.findall(src)) != 1:
+        return None
+    return found[0][1]
 
 
 def has_heading(changelog: str, version: str) -> bool:
@@ -35,7 +42,7 @@ def has_heading(changelog: str, version: str) -> bool:
 def problems(tag: str, *, version_source: Optional[str], changelog: Optional[str],
              on_release_branch: Optional[bool], cfg: dict) -> List[str]:
     """Pure verdict. ``None`` inputs mean "could not be read" and are problems themselves."""
-    m = TAG_RE.match(tag)
+    m = TAG_RE.fullmatch(tag)
     if not m:
         return ["tag %r is not a release tag vX.Y.Z; only release tags are pushed" % tag]
     want = m.group(1)
@@ -61,8 +68,8 @@ def problems(tag: str, *, version_source: Optional[str], changelog: Optional[str
 # ── IO ────────────────────────────────────────────────────────────────────────────────────────
 
 def _show(repo: str, sha: str, path: str) -> Optional[str]:
-    p = subprocess.run(["git", "show", "%s:%s" % (sha, path)], cwd=repo, capture_output=True, text=True)
-    return p.stdout if p.returncode == 0 else None
+    p = subprocess.run(["git", "cat-file", "blob", "%s:%s" % (sha, path)], cwd=repo, capture_output=True)
+    return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else None
 
 
 def _on_remote_branch(repo: str, remote: str, branch: str, sha: str,

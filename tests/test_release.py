@@ -46,3 +46,12 @@ def test_check_tag_against_a_real_remote(tmp_path):
     tag_obj = git(r, "rev-parse", "v1.2.3")
     assert RE.check_tag(str(r), "refs/tags/v1.2.3", tag_obj, remote="origin", cfg={}) == []
     assert RE.check_tag(str(r), "refs/tags/v9.9.9", sha, remote="origin", cfg={})
+
+
+def test_version_must_be_one_plain_assignment():
+    assert RE.version_of('__version__ = "0.2.0"\n') == "0.2.0"
+    assert RE.version_of("__version__ = '0.2.0'  # released\n") == "0.2.0"
+    assert RE.version_of('__version__ = "0.2.0" + "-dev"\n') is None          # a prefix is not the value
+    assert RE.version_of('__version__ = "0.2.0"\n__version__ = "0.3.0"\n') is None
+    assert RE.problems("v0.2.0\n", version_source='__version__ = "0.2.0"\n', changelog="## 0.2.0\n",
+                       on_release_branch=True, cfg=dict(RE.DEFAULTS))

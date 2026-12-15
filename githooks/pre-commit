@@ -2,6 +2,13 @@
 # pre-commit: leak-scan the staged changes (added lines + file names); a finding blocks the commit.
 # Logic: harness/leakguard/hook.py. No skip switch; never use --no-verify.
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "pre-commit: cannot locate repository -> blocked" >&2; exit 1; }
-PY="$REPO/.venv/bin/python3"
+cd "$REPO" || exit 1
+# The harness this hook runs is the one next to it (HROOT), and the interpreter and its import
+# path are fixed here, never taken from the caller: a `PYTHON=` override, or a PYTHONPATH holding a
+# sitecustomize.py, would run before the gate and could end it with "success".
+HROOT="$(cd "$(dirname "$0")/.." && pwd -P)" || { echo "pre-commit: cannot locate the harness -> blocked" >&2; exit 1; }
+unset PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE PYTHONINSPECT PYTHONEXECUTABLE PYTHONPLATLIBDIR PYTHONSAFEPATH
+export PYTHONNOUSERSITE=1 PYTHONPATH="$HROOT"
+PY="$HROOT/.venv/bin/python3"
 [ -x "$PY" ] || PY="python3"
-PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -m harness.leakguard.hook pre-commit
+exec "$PY" -m harness.leakguard.hook pre-commit

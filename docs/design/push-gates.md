@@ -2,11 +2,16 @@
 
 ## 1. Order on `git push` (`githooks/pre-push` -> `harness/prepush/run.py`)
 
-1. drain git's ref list from stdin (`trap '' PIPE`), prove the interpreter is a Python with pytest;
-2. **leak gate** on the pushed content (`leakguard.hook.gate_push`) — nothing is tested while the
+1. drain git's ref list from stdin (`trap '' PIPE`); fix the interpreter and its import path
+   (the checkout's `.venv`, else `python3`; `PYTHONPATH` = the harness next to the hook, other
+   `PYTHON*` variables cleared — a caller's `PYTHON=` or a `sitecustomize.py` on their
+   `PYTHONPATH` never runs) and prove it is a Python with pytest. The `pre-commit` / `commit-msg`
+   hooks do the same;
+2. parse the ref list on ASCII spaces only; a line that does not parse blocks;
+3. **leak gate** on the pushed content (`leakguard.hook.gate_push`) — nothing is tested while the
    push would leak;
-3. **release tags**: every pushed `refs/tags/*` must pass `prepush/release.py`;
-4. tests on the exact pushed commit (throwaway worktree if HEAD differs or is dirty), scope from
+4. **release tags**: every pushed `refs/tags/*` must pass `prepush/release.py`;
+5. tests on the exact pushed commit (throwaway worktree if HEAD differs or is dirty), scope from
    receipts (`prepush/receipt.py`), serialised per machine (`HARNESS_PREPUSH_LOCK_TIMEOUT_S`).
 
 Any step that cannot judge blocks. There is no environment variable that skips any of it.
@@ -21,11 +26,22 @@ git's `#` lines), `pre-push` (below), CI.
 - every annotated tag message along the tag chain (nested tags included);
 - the **full tree** of the pushed commit: every blob and every path — so content committed before
   the gate existed is judged too;
-- every commit the remote does not have yet: message, author and committer identity, added /
+- every commit not reachable from what the remote reported for that ref (git's pre-push stdin;
+  remote-tracking refs are *not* trusted — they are local and movable; a new ref is judged with its
+  whole history): message, author and committer identity, the other commit headers, added /
   renamed file names, added lines (first-parent diff for merges) — so something added and removed
-  inside the push is still caught. The pushing user's own configured `user.name` / `user.email`
-  is exempt in the identity line (it is the identity they publish); any other identity is judged
-  — e.g. commits cherry-picked from a private repository keep their original authors.
+  inside the push is still caught. Identity values exempt from the built-in shapes (exact whole
+  values, identity lines only): the pusher's `user.name` / `user.email` from the config *files*
+  (not `git -c`). CI has no configured identity, so this repository's published author email is
+  a literal in the allowlist. Any other identity is judged — e.g. commits cherry-picked from a private
+  repository keep their original authors — and a private term blocks in every identity.
+
+**Git shows the scanner what `git push` sends**: replace refs are ignored
+(`--no-replace-objects`, `GIT_NO_REPLACE_OBJECTS=1`); a grafts file blocks; per-invocation config
+(`git -c …`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_KEY_<n>`) is not passed to the scanner's git
+calls; commits are read with plumbing (`cat-file commit`, `diff-tree --root`) that
+`log.showRoot`, `i18n.logOutputEncoding`, `diff.noprefix` and friends do not change; a commit
+message with a declared `encoding` is judged in both readings.
 
 **Nothing is skipped as "binary"**: blobs are decoded leniently and scanned; text with NUL bytes
 (binary, UTF-16) is scanned a second time with the NULs removed; diffs run with
@@ -65,13 +81,20 @@ term is printed masked), and denylist errors never quote an entry. Logs and CI o
 and an example chosen "at random" can be a real colleague's name. When the gate flags an example,
 change the example; do not rephrase around the gate.
 
-Known limits (by design, documented): `commit-msg` drops lines starting with `#` even under
-`--cleanup=verbatim` or a different `core.commentChar` (the push scan still reads the stored
-message); the gate judges shapes and the names it was given, not meaning — the reviewer still reads.
+Known limits (by design, documented):
+- `commit-msg` drops lines starting with `#` even under `--cleanup=verbatim` or a different
+  `core.commentChar` (the push scan still reads the stored message);
+- "nothing is skipped" means every blob is *read*: content inside compressed or encoded containers
+  (zip, gzip, base64, images) is not decoded, and in UTF-16 text only ASCII survives the NUL-strip
+  pass (a non-ASCII denylist term in UTF-16 is not found). Keep such files out, or review them;
+- the hooks trust the checkout's `.venv` and the `git` on `PATH` (with no `.venv`, `python3` from
+  `PATH`): whoever can rewrite those can bypass any local hook. CI is the backstop;
+- the CI gitleaks action is pinned by major tag (`@v2`), not by commit SHA;
+- the gate judges shapes and the names it was given, not meaning — the reviewer still reads.
 
 **CI** (`.github/workflows/ci.yml`): gitleaks over the full history, then
-`python -m harness leak-scan --builtin-only --tree HEAD --commits HEAD`. CI never has the private
-denylist; `--builtin-only` exists for that and is not used by any hook.
+`python -m harness leak-scan --builtin-only --tree HEAD --commits HEAD` (allowlist from `HEAD`). CI never has the private denylist; `--builtin-only` exists for
+that and is not used by any hook.
 
 ## 3. Split classifier (`leakguard/classify.py`, `python -m harness split-classify`)
 
@@ -91,9 +114,9 @@ ancestor, red veto, cheap paths from `.harness/prepush.json`) and `prepush/starv
 
 ## 5. Release tags (`prepush/release.py`)
 
-A pushed tag must be `vX.Y.Z`; at the tagged commit `__version__` must equal `X.Y.Z` and
-`CHANGELOG.md` must have `## X.Y.Z`; the commit must already be on the remote `main`
-(`git ls-remote`; unknown locally = fetch first). Keys in `.harness/prepush.json`: `version_file`,
+A pushed tag must be `vX.Y.Z`; at the tagged commit the version file must hold exactly one plain
+`__version__ = "X.Y.Z"` line and `CHANGELOG.md` must have `## X.Y.Z`; the commit must already be on
+`main` at the **push URL** git hands the hook (`git ls-remote`; unknown locally = fetch first). Keys in `.harness/prepush.json`: `version_file`,
 `changelog`, `release_branch`. `cheap_globs` there are path globs (`core/pathglob`).
 
 ## Pitfalls

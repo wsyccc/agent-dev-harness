@@ -3,7 +3,8 @@
 0. **Leak gate first** (:func:`harness.leakguard.hook.gate_push`): nothing is tested — let alone
    pushed — while the pushed content contains a secret or a private term.
    **Release tags** (``refs/tags/…``) are checked by :mod:`harness.prepush.release`.
-1. Parse the refs; deletions push no content and need no tests.
+1. Parse the refs (a line that does not parse blocks); deletions push no content and need no tests.
+   Release tags are checked against the push URL git hands the hook, not the fetch URL.
 2. Serialize with other pushes on this machine (one flock; waiting prints who/how long;
    ``HARNESS_PREPUSH_LOCK_TIMEOUT_S``).
 3. Test **the tree being pushed** — if it is not the clean HEAD, check it out into a throwaway
@@ -34,6 +35,7 @@ from typing import List, Optional
 
 from ..core import config as C
 from ..core import flockwait
+from ..leakguard import gitscan as leakscan
 from ..leakguard import hook as leakhook
 from . import receipt as R
 from . import release, starvation
@@ -51,12 +53,12 @@ def git(*args: str, cwd: str) -> subprocess.CompletedProcess:
 
 
 def parse_refs(text: str) -> List[str]:
-    """Local shas that carry content (deletions have an all-zero local sha)."""
-    shas = []
-    for line in (text or "").splitlines():
-        parts = line.split()
-        if len(parts) == 4 and parts[1] != ZERO and parts[1] not in shas:
-            shas.append(parts[1])
+    """Local shas that carry content (deletions have an all-zero local sha). The line format is
+    judged by :func:`harness.leakguard.gitscan.parse_refs` (raises ``ValueError`` -> block)."""
+    shas: List[str] = []
+    for _, local_sha, _, _ in leakscan.parse_refs(text):
+        if local_sha != ZERO and local_sha not in shas:
+            shas.append(local_sha)
     return shas
 
 
@@ -135,12 +137,17 @@ def _commit_of(repo: str, sha: str) -> str:
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     remote = args[0] if args else ""
+    url = args[1] if len(args) > 1 else ""          # where the push goes (may differ from the fetch URL)
     refs = sys.stdin.read()
     repo = git("rev-parse", "--show-toplevel", cwd=os.getcwd()).stdout.strip()
     if not repo:
         sys.stderr.write("pre-push: cannot locate the repository -> blocked\n")
         return 1
-    shas = parse_refs(refs)
+    try:
+        shas = parse_refs(refs)
+    except ValueError as e:
+        sys.stderr.write("pre-push: %s -> blocked (cannot judge = do not allow)\n" % e)
+        return 1
     if not shas:
         sys.stderr.write("pre-push: nothing with content is being pushed; no tests needed\n")
         return 0
@@ -148,12 +155,11 @@ def main(argv=None) -> int:
     if rc != 0:
         return rc
     cfg = load_config(repo)
-    for line in refs.splitlines():
-        parts = line.split()
-        if len(parts) == 4 and parts[1] != ZERO and parts[2].startswith("refs/tags/"):
-            bad = release.check_tag(repo, parts[2], parts[1], remote=remote, cfg=cfg)
+    for _, local_sha, remote_ref, _ in leakscan.parse_refs(refs):
+        if local_sha != ZERO and remote_ref.startswith("refs/tags/"):
+            bad = release.check_tag(repo, remote_ref, local_sha, remote=url or remote, cfg=cfg)
             if bad:
-                sys.stderr.write("pre-push: release tag %s refused:\n  - %s\n" % (parts[2], "\n  - ".join(bad)))
+                sys.stderr.write("pre-push: release tag %s refused:\n  - %s\n" % (remote_ref, "\n  - ".join(bad)))
                 return 1
     shas = list(dict.fromkeys(_commit_of(repo, s) for s in shas))
     common = git("rev-parse", "--git-common-dir", cwd=repo).stdout.strip()

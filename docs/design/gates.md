@@ -18,6 +18,11 @@ Families (details and the reasoning in the module docstring):
    the hooks path). Reading (`--get`, `get`, `--list`, or the bare key) is allowed —
    `devtools/setup-dev` and humans check it.
 
+Family 3 also covers `include.path` / `includeIf.<cond>.path` in all four per-invocation spellings.
+Assignments reach a later push / commit through `export`, `declare -x` / `typeset -x` and a bare
+`X=…;` statement; `sh|bash|zsh -c '…'` and `eval …` are judged on their inner command. In family 4,
+`get` / `list` are reads only as the sub-command (`git config core.hooksPath get` sets a path).
+
 Callers can extend family 2 per repo (`extra_envs`): this repo's bash gate treats setting the leak
 gate's own configuration inline on a commit / push as disabling it.
 
@@ -38,7 +43,8 @@ The conservative lexer both gates (and the read gate) share. Here-docs, `$( … 
 
 Generic logic; the repo supplies `wanted(rel) -> [docs]`. A Bash reader counts only when its
 output is neither piped onward nor redirected (`cat f | head`, `cat f > /dev/null` are not reads;
-`cat f 2>/dev/null` is). What counts as a read, the subagent
+`cat f 2>/dev/null` is). Relative paths follow `cd` / `pushd` inside the command (an unknowable
+destination makes them unresolvable). What counts as a read, the subagent
 transcript rule, the "only real tool calls" rule and the nested-worktree rule are in the module
 docstring. This repo wires it in `devtools/hooks/read_gate.py` with `devtools/lib/kb.py`
 (see `dev-gates.md`).

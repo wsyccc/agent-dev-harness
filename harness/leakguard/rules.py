@@ -36,7 +36,10 @@ _SAFE_HOME = r"(?!(?:you|me|user|username|example|runner|name|linuxbrew|Shared)(
 
 
 def _placeholder(m: "re.Match") -> bool:
-    return bool(_PLACEHOLDER.search(m.group(0)))
+    """Judged on the value only (group ``v`` when the rule has one): a placeholder word in the
+    *name* (``TEST_DB_PASSWORD = "<real value>"``) does not make the value a placeholder."""
+    value = next((m.group(g) for g in ("v", "u") if g in m.re.groupindex and m.group(g) is not None), m.group(0))
+    return bool(_PLACEHOLDER.search(value))
 
 
 _PUBLIC_FORGES = frozenset({"github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "ssh.dev.azure.com"})
@@ -86,10 +89,10 @@ RULES: Tuple[Rule, ...] = (
     # such as `token = make_token(x)` or `password = None` is not a finding).
     _r("credential-assignment", SECRET,
        r"(?i)\b[A-Za-z0-9_]*?(?:api[_-]?key|secret(?:[_-]?key)?|access[_-]?key|auth[_-]?token|token|passw(?:or)?d)\b"
-       r"[\"']?\s*[:=]\s*(?:[\"'][^\"'\s]{12,}[\"']"
-       r"|(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[A-Za-z])[A-Za-z0-9_+/=-]{16,}(?![A-Za-z0-9_+/=(.-]))",
+       r"[\"']?\s*[:=]\s*(?:[\"'](?P<v>[^\"'\s]{12,})[\"']"
+       r"|(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[A-Za-z])(?P<u>[A-Za-z0-9_+/=-]{16,})(?![A-Za-z0-9_+/=(.-]))",
        exempt=_placeholder),
-    _r("url-credentials", SECRET, r"\b[a-z][a-z0-9+.-]*://[^/\s:@\"']+:[^/\s@\"']+@[^\s/\"']+", re.I,
+    _r("url-credentials", SECRET, r"\b[a-z][a-z0-9+.-]*://[^/\s:@\"']+:(?P<v>[^/\s@\"']+)@[^\s/\"']+", re.I,
        exempt=_placeholder),
     # ── network ──────────────────────────────────────────────────────────────────────────────
     _r("private-ipv4", NETWORK,

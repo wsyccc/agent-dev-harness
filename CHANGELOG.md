@@ -4,7 +4,9 @@
 
 Layout and safety groundwork for publishing more of the harness. **Breaking for importers**: module
 paths changed, and a few behaviours changed with them (listed below: configuration-driven defaults,
-a required code-host login, a renamed environment key, path-glob semantics for `cheap_globs`).
+a required code-host login, a renamed environment key, path-glob semantics for `cheap_globs`, the
+git hooks no longer honouring `PYTHON=` / a caller's `PYTHONPATH`, a malformed pre-push ref list
+blocking, stricter `__version__` parsing for release tags).
 
 - **Layout**: `harness/core/` (statestore, atomicio, flockwait, ratelimit, cardid, tracker seam,
   new config / plugins / pathglob), `harness/dispatch/` (agents + `feature/` pipeline),
@@ -24,13 +26,21 @@ a required code-host login, a renamed environment key, path-glob semantics for `
 - **Plugins**: `harness.core.plugins` resolves `HARNESS_TRACKER` / `HARNESS_CODEHOST` (built-in name
   or `module:attr`).
 - **Leak gate**: `harness.leakguard` — built-in shapes + private denylist (outside the repo), on
-  pre-commit, commit-msg and pre-push (full pushed tree + every new commit), CI with gitleaks.
-  A missing denylist blocks commits and pushes: create it from `examples/private/leak-denylist.txt`.
+  pre-commit, commit-msg and pre-push (full pushed tree + every new commit, judged as `git push`
+  sends them: no replace objects, no grafts, no per-invocation config, plumbing reads), CI with
+  gitleaks. A missing denylist blocks commits and pushes: create it from
+  `examples/private/leak-denylist.txt`. `.harness/leakscan.json` holds literal `allow` values.
+- **Git hooks** pick their interpreter themselves (the checkout's `.venv`, else `python3`) and set
+  `PYTHONPATH` to the harness next to them; the `PYTHON` configuration key is gone.
 - **`cheap_globs`** in `.harness/prepush.json` are path globs now (`*` stays inside one directory,
   `**` spans directories); the defaults are `docs/**` and `**/*.md`.
-- **Release tags** checked on push (`vX.Y.Z` = `__version__`, changelog heading, on remote main).
-- **Gates**: `git config core.hooksPath <other>` / `--unset` is a hook bypass; new generic read gate
-  `harness.gates.readgate`.
+- **Release tags** checked on push (`vX.Y.Z` = the one plain `__version__` line, changelog heading,
+  on `main` at the push URL).
+- **Gates**: `git config core.hooksPath <other>` / `--unset`, removing the `[core]` section and
+  setting `include.path` (persistently or per invocation) are hook bypasses; assignments reach a
+  later push through `export` / `declare -x` / bare `X=…;`; `sh -c` / `eval` are judged on their
+  inner command. New generic read gate `harness.gates.readgate` (piped / redirected readers do not
+  count; relative paths follow `cd`).
 - **Split classifier**: `python -m harness split-classify` (first-match rules, leak-hit counts,
   reproducible table).
 - **Dev contract**: `AGENTS.md`, `REVIEW_GUIDE.md`, `docs/` knowledge base, `devtools/setup-dev`,

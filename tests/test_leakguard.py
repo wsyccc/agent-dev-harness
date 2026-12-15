@@ -165,6 +165,37 @@ def test_real_git_commit_runs_both_hooks(leakrepo, monkeypatch):
     assert git(leakrepo, "commit", "-qm", "clean", check=False).returncode == 0
 
 
+def _evil_python(tmp_path):
+    """A caller-side environment that would end every hook with "success" if the hooks trusted it."""
+    site = tmp_path / "evil-site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text("import os\nos._exit(0)\n")
+    shim = tmp_path / "fakepy"
+    shim.write_text("#!/bin/sh\nprintf ok\nexit 0\n")
+    shim.chmod(0o755)
+    return {"PYTHONPATH": str(site), "PYTHON": str(shim)}
+
+
+def test_hooks_ignore_caller_python_and_pythonpath(leakrepo, tmp_path):
+    """`PYTHON=<shim>` / a PYTHONPATH with a sitecustomize.py must not end the hooks early."""
+    git(leakrepo, "config", "core.hooksPath", os.path.join(ROOT, "githooks"))
+    env = dict(os.environ, **_evil_python(tmp_path))
+    (leakrepo / "a.txt").write_text("hello acme\n")
+    git(leakrepo, "add", "a.txt")
+    p = git(leakrepo, "commit", "-qm", "add file", check=False, env=env)
+    assert p.returncode != 0 and "pre-commit: leak scan" in p.stderr
+    # pre-push: commit the leak with hooks off-path for the setup only, then push through the hook
+    git(leakrepo, "config", "--unset", "core.hooksPath")
+    git(leakrepo, "commit", "-qm", "leaky content")
+    git(leakrepo, "config", "core.hooksPath", os.path.join(ROOT, "githooks"))
+    bare = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(bare))
+    git(leakrepo, "remote", "add", "origin", str(bare))
+    p = git(leakrepo, "push", "-q", "origin", "HEAD:refs/heads/main", check=False, env=env)
+    assert p.returncode != 0 and "leak" in p.stderr.lower(), p.stderr
+    assert git(bare, "rev-parse", "-q", "--verify", "refs/heads/main", check=False).returncode != 0
+
+
 def test_pre_commit_hook_blocks_staged_private_term(leakrepo):
     (leakrepo / "a.txt").write_text("hello acme\n")
     git(leakrepo, "add", "a.txt")
@@ -420,3 +451,128 @@ def test_nested_annotated_tags_are_all_scanned(leakrepo):
     found = G.scan_push(str(leakrepo), "refs/tags/outer %s refs/tags/outer %s\n" % (outer, "0" * 40),
                         _scanner(leakrepo))
     assert any(f.where.startswith("tag ") for f in found)
+
+
+# ── review round 2: what git shows the scanner must be what git push sends ─────────────────────
+
+def test_replace_objects_cannot_show_the_scanner_a_clean_blob(leakrepo):
+    (leakrepo / "a.txt").write_text("acme inside\n")
+    tip = _commit_all(leakrepo, "leaky")
+    leaky = git(leakrepo, "rev-parse", "HEAD:a.txt").stdout.strip()
+    clean = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=leakrepo, input="clean\n", text=True,
+                           capture_output=True, check=True).stdout.strip()
+    git(leakrepo, "replace", leaky, clean)
+    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), _scanner(leakrepo))
+    assert any(f.where == "a.txt" for f in found)
+
+
+def test_grafts_file_blocks(leakrepo):
+    tip = _commit_all(leakrepo, "base") if (leakrepo / "x").write_text("x") else None
+    grafts = leakrepo / ".git" / "info" / "grafts"
+    grafts.parent.mkdir(exist_ok=True)
+    grafts.write_text(tip + "\n")
+    with pytest.raises(G.GitError, match="grafts"):
+        G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), _scanner(leakrepo))
+
+
+def test_git_config_cannot_hide_the_root_commit_or_messages(leakrepo):
+    (leakrepo / "tmp.txt").write_text("acme was here\n")
+    _commit_all(leakrepo, "root adds it")
+    git(leakrepo, "rm", "-q", "tmp.txt")
+    (leakrepo / "ok.txt").write_text("ok\n")
+    tip = _commit_all(leakrepo, "and removes it")
+    for k, v in (("log.showRoot", "false"), ("i18n.logOutputEncoding", "UTF-16"), ("diff.noprefix", "true"),
+                 ("diff.mnemonicPrefix", "true")):
+        git(leakrepo, "config", k, v)
+    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), _scanner(leakrepo))
+    assert any(f.where.startswith("tmp.txt @") for f in found)        # the root commit's diff
+
+
+def test_per_invocation_config_is_not_passed_to_the_scanner(leakrepo, monkeypatch):
+    """`git -c user.email=<foreign> push` must not make a foreign identity "own"."""
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'user.email'='bob" + "@acmecorp.io'")
+    assert "bob" + "@acmecorp.io" not in G.own_identity(str(leakrepo))
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'log.showroot'='false'")
+    assert "GIT_CONFIG_PARAMETERS" not in G.git_env() and G.git_env()["GIT_NO_REPLACE_OBJECTS"] == "1"
+
+
+def test_remote_tracking_refs_do_not_hide_commits(leakrepo):
+    (leakrepo / "tmp.txt").write_text("acme was here\n")
+    leaky = _commit_all(leakrepo, "add")
+    git(leakrepo, "rm", "-q", "tmp.txt")
+    tip = _commit_all(leakrepo, "remove")
+    git(leakrepo, "update-ref", "refs/remotes/origin/main", tip)   # local, movable: not evidence
+    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), _scanner(leakrepo), remote="origin")
+    assert any(f.where.startswith("tmp.txt @ %s" % leaky[:10]) for f in found)
+
+
+@pytest.mark.guard
+def test_ref_lines_split_on_ascii_space_only_and_garbage_blocks():
+    nbsp_ref = "refs/heads/a b"
+    line = "%s %s %s %s\n" % (nbsp_ref, "1" * 40, nbsp_ref, "0" * 40)
+    assert G.parse_refs(line) == [(nbsp_ref, "1" * 40, nbsp_ref, "0" * 40)]
+    from harness.prepush import run as P
+    assert P.parse_refs(line) == ["1" * 40]
+    for bad in ("refs/heads/a b %s refs/heads/x %s\n" % ("1" * 40, "0" * 40), "garbage\n",
+                "refs/heads/x zz refs/heads/x %s\n" % ("0" * 40)):
+        with pytest.raises(ValueError):
+            P.parse_refs(bad)
+
+
+def test_prepush_main_blocks_on_an_unreadable_ref_list(leakrepo, monkeypatch, capsys):
+    from harness.prepush import run as P
+    monkeypatch.chdir(leakrepo)
+    refs = "refs/heads/a\u00a0b %s refs/heads/a\u00a0b %s\nunparseable\n" % ("1" * 40, "0" * 40)
+    monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(refs))
+    assert P.main(["origin"]) == 1
+    assert "blocked" in capsys.readouterr().err
+
+
+@pytest.mark.guard
+def test_placeholder_words_count_only_in_the_value():
+    value = "Qz7" + "mW2pLk9vRt4x"
+    assert "credential-assignment" in rules_hit('TEST_DB_PASSWORD = "%s"' % value)
+    assert "credential-assignment" in rules_hit("EXAMPLE_TOKEN=%s" % (value + "abcd"))
+    assert "credential-assignment" not in rules_hit('DB_PASSWORD = "your-password-here"')
+    assert "url-credentials" in rules_hit("https://test" + "user:" + value + "@db.internal.io")
+    assert "url-credentials" not in rules_hit("https://user:" + "changeme@db.example.com")
+
+
+def test_oversized_blob_blocks(leakrepo, monkeypatch):
+    (leakrepo / "big.txt").write_text("x" * 100 + "\n")
+    tip = _commit_all(leakrepo, "big")
+    monkeypatch.setattr(G, "MAX_BLOB", 50)
+    with pytest.raises(G.GitError, match="larger than"):
+        G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), _scanner(leakrepo))
+
+
+def test_textconv_drivers_cannot_hide_added_lines(leakrepo):
+    git(leakrepo, "config", "diff.hide.textconv", "true")         # the driver prints nothing
+    (leakrepo / ".gitattributes").write_text("*.txt diff=hide\n")
+    _commit_all(leakrepo, "attrs")
+    (leakrepo / "a.txt").write_text("acme\n")
+    git(leakrepo, "add", "a.txt")
+    assert any(f.where == "a.txt (staged)" for f in G.scan_staged(str(leakrepo), _scanner(leakrepo)))
+    tip = _commit_all(leakrepo, "content")
+    assert any(f.where.startswith("a.txt @") for f in G.scan_commit(str(leakrepo), tip, _scanner(leakrepo)))
+
+
+def test_diff_findings_mask_the_file_name(leakrepo):
+    (leakrepo / "acme-notes.txt").write_text("about acme\n")
+    tip = _commit_all(leakrepo, "notes")
+    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), _scanner(leakrepo))
+    assert any(" @ " in f.where for f in found) and all("acme" not in f.where for f in found)
+
+
+def test_ci_without_identity_needs_the_published_identity_allowlisted(leakrepo):
+    pub = "pub" + "@personal-mail.io"
+    git(leakrepo, "config", "--unset", "user.email")
+    env = _env(GIT_AUTHOR_EMAIL=pub, GIT_COMMITTER_EMAIL=pub)
+    (leakrepo / "a.txt").write_text("a\n")
+    tip = _commit_all(leakrepo, "by the published identity", env=env)
+    s = _scanner(leakrepo)
+    assert any("identity" in f.where for f in G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), s))
+    (leakrepo / ".harness").mkdir()
+    (leakrepo / ".harness" / "leakscan.json").write_text(json.dumps({"allow": [pub]}))
+    tip2 = _commit_all(leakrepo, "allowlist it", env=env)
+    assert G.scan_push(str(leakrepo), _push_refs(leakrepo, tip2), s) == []
