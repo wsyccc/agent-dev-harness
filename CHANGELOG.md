@@ -35,7 +35,8 @@ blocking, stricter `__version__` parsing for release tags).
   else `python3`, with `-I`): no `PYTHON=` override (the `PYTHON` configuration key is gone), no
   caller `PYTHONPATH`, no `harness/` package from the repository being committed. `pre-push` is
   POSIX `/bin/sh`. Test commands come from `.harness/prepush.json` as committed in the pushed
-  commit.
+  commit, and run without the repository-locating `GIT_*` variables git exports to hooks (from a
+  linked worktree they made the tests' own `git` calls act on the pushed repository).
 - **`cheap_globs`** in `.harness/prepush.json` are path globs now (`*` stays inside one directory,
   `**` spans directories); the defaults are `docs/**` and `**/*.md`.
 - **Release tags** checked on push (`vX.Y.Z` = the one plain `__version__` line, changelog heading,

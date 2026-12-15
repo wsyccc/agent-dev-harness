@@ -675,3 +675,26 @@ def test_release_reads_the_real_objects_not_replacements(leakrepo):
                           text=True, capture_output=True, check=True).stdout.strip()
     git(leakrepo, "replace", real, fake)
     assert RE.version_of(RE._show(str(leakrepo), tip, "v.py")) == "0.1.0"
+
+
+def test_prepush_from_a_linked_worktree_keeps_tests_out_of_the_real_repository(leakrepo, tmp_path):
+    """git exports an absolute GIT_DIR to hooks in a linked worktree; the test run must not
+    inherit it, or the tests' own `git init` / `git config` act on the repository being pushed."""
+    script = ("import subprocess, tempfile; d = tempfile.mkdtemp(); "
+              "subprocess.run(['git', 'init', '-q', d], check=True); "
+              "subprocess.run(['git', 'config', 'user.name', 'Intruder'], cwd=d, check=True)")
+    (leakrepo / ".harness").mkdir()
+    (leakrepo / ".harness" / "prepush.json").write_text(json.dumps(
+        {"full": ["{python}", "-c", script], "guard": ["{python}", "-c", script]}))
+    (leakrepo / "a.txt").write_text("clean\n")
+    _commit_all(leakrepo, "base")
+    wt = tmp_path / "wt"
+    git(leakrepo, "worktree", "add", "-q", "-b", "work", str(wt))
+    git(leakrepo, "config", "core.hooksPath", os.path.join(ROOT, "githooks"))
+    bare = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(bare))
+    git(leakrepo, "remote", "add", "dest", str(bare))
+    p = git(wt, "push", "-q", "dest", "HEAD:refs/heads/main", check=False)
+    assert p.returncode == 0, p.stderr
+    assert git(leakrepo, "config", "--local", "user.name").stdout.strip() == "Dev"
+    assert git(leakrepo, "config", "--local", "core.bare").stdout.strip() == "false"

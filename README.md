@@ -19,7 +19,7 @@ pipeline runs — and is tested — offline.
 | --- | --- |
 | Languages | Python (56 files in `harness/`, 14 in `tests/`, plus `devtools/`), shell (3 git hooks in `githooks/`) |
 | Size | ~5.0k lines in `harness/`, ~1.9k lines of tests |
-| Tests | 151 test functions → 333 collected cases (parametrised); 167 of them carry the `guard` marker; full run a few seconds, no network |
+| Tests | 152 test functions → 334 collected cases (parametrised); 167 of them carry the `guard` marker; full run a few seconds, no network |
 | Runtime deps | none — Python standard library only (`fcntl`, `subprocess`, `dataclasses`, `json`, …) |
 | Dev deps | `pytest`, `pytest-xdist` (`requirements-dev.txt`) |
 | External CLIs (optional, at the seams) | `git`, `gh` (GitHub), `claude` (Claude Code headless), any model CLI for the engine chain |
@@ -120,7 +120,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | **Configuration** | `core/config.py`: one registry of keys (default, purpose, example); environment > `.env` > default; `.env.example` is generated from it. |
 | **Any model CLI** | `models/chain.CommandEngine` wraps an arbitrary CLI (prompt as argv or stdin) as an engine in a fallback chain. |
 | **GitHub Actions** | `.github/workflows/ci.yml`: gitleaks over the full history, the built-in leak shapes over tree and commits, the suite on three Python versions. |
-| **pytest** | 333 cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
+| **pytest** | 334 cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
 
 ## Highlights
 
@@ -310,7 +310,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | `.env.example` | Every configuration key with its purpose and an example (generated) |
 | `.harness/` | Pre-push scope config, leak allowlist |
 | `examples/` | `quickstart/` (runs without credentials), `private/` (templates for the private denylist and split rules) |
-| `tests/` | 333 pytest cases, no network |
+| `tests/` | 334 pytest cases, no network |
 
 ## Getting started
 
@@ -318,7 +318,7 @@ Requires Python 3.10+; development needs `pytest` and `pytest-xdist`, the harnes
 
 ```bash
 devtools/setup-dev                                     # .venv, dev deps, git hooks, self-check
-.venv/bin/python -m pytest -q -n 4                     # 333 passed, offline
+.venv/bin/python -m pytest -q -n 4                     # 334 passed, offline
 .venv/bin/python -m pytest -q -m guard                 # the guard subset
 
 python3 -m harness card bug/1234-2                     # card-id / task-branch parser

@@ -10,7 +10,8 @@
 3. Test **the tree being pushed** — if it is not the clean HEAD, check it out into a throwaway
    ``git worktree`` first. Testing the working copy instead of the pushed commit is how
    "it passed locally" ships a broken commit.
-4. Choose the scope via :mod:`harness.prepush.receipt`, run, record the receipt (red ones too).
+4. Choose the scope via :mod:`harness.prepush.receipt`, run (without the repository-locating
+   ``GIT_*`` variables git exported to the hook: :func:`test_env`), record the receipt (red too).
 5. On failure, check the output for the resource-starvation fingerprint so an agent does not
    "fix" healthy code.
 
@@ -100,9 +101,31 @@ def _changed(repo: str):
     return f
 
 
+#: Repository-locating variables git exports to hooks (``git rev-parse --local-env-vars``), used if
+#: that command cannot run.
+_LOCAL_GIT_ENV = ("GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+                  "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+                  "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+                  "GIT_SHALLOW_FILE", "GIT_COMMON_DIR")
+
+
+def test_env() -> dict:
+    """The environment for the test run: without the variables git exported to the hook that
+    locate *this* repository. In a linked worktree ``GIT_DIR`` is absolute, so every ``git``
+    command a test runs in its own temporary repository would otherwise act on the repository
+    being pushed (its config, branch, index, refs)."""
+    p = subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True)
+    names = set(_LOCAL_GIT_ENV) | (set(p.stdout.split()) if p.returncode == 0 else set())
+    return C.child_env(drop=tuple(sorted(names)))
+
+
+test_env.__test__ = False   # a helper, not a pytest test
+
+
 def _run_tests(argv: List[str], cwd: str) -> tuple:
     t0 = time.monotonic()
-    p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       env=test_env())
     sys.stderr.write(p.stdout[-20000:])
     return p.returncode, p.stdout, time.monotonic() - t0
 

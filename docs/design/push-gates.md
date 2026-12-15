@@ -17,7 +17,9 @@
 5. tests on the exact pushed commit (throwaway worktree if HEAD differs or is dirty), scope from
    receipts (`prepush/receipt.py`), serialised per machine (`HARNESS_PREPUSH_LOCK_TIMEOUT_S`).
    The test commands and release keys come from `.harness/prepush.json` **as committed in the
-   pushed commit** — an uncommitted edit cannot change what a push runs.
+   pushed commit** — an uncommitted edit cannot change what a push runs. The test run gets the
+   environment without the repository-locating `GIT_*` variables git exported to the hook
+   (`git rev-parse --local-env-vars`; see the pitfall below).
 
 Any step that cannot judge blocks. There is no environment variable that skips any of it.
 
@@ -136,3 +138,4 @@ A pushed tag must be `vX.Y.Z`; at the tagged commit the version file must hold e
 ## Pitfalls
 
 - [secret-shaped-samples-are-built-at-runtime.md](../pitfalls/push-gates/secret-shaped-samples-are-built-at-runtime.md)
+- [hook-git-env-reaches-test-repos.md](../pitfalls/push-gates/hook-git-env-reaches-test-repos.md)
