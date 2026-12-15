@@ -41,11 +41,20 @@ judging (`shellsplit.KEYWORDS`), and `sh|bash|zsh` with bundled flags (`-lc`, `-
 known to take one (`-o pipefail`, `-O extglob`, `--rcfile F`, also `-eo pipefail`) is judged as a
 command: an option the gate does not know (`zsh --emulate sh -c '…'`) costs one harmless extra word
 instead of hiding the command, and the positional words after the command string are judged too
-(a false positive blocks; it never lets a bypass through).
+(a false positive blocks). A word that cannot be lexed (an option value such as `"'"`) is skipped;
+only when no word lexes does the call fail open. A script that uses its positional parameters
+(`"$@"`, `$1` …) is a bypass when a following word is a hook-skip spelling
+(`bash -c 'git push "$@"' _ --no-verify`; `gatebypass.positional_bypass`).
+
+Wrappers that run the rest of the line (`shellsplit.WRAPPER_VALUE_OPTS`: `env` — also `env -S
+'…'` — `command`, `exec`, `nohup`, `time`, `nice`, `sudo`, `timeout`, `stdbuf`, `ionice`,
+`caffeinate`, `xargs`) are peeled with their options, including the options that take a value
+(`nice -n 5`, `timeout -s KILL 600`) and `timeout`'s duration, so `timeout 600 git push …` is
+judged as the push.
 
 `python -m harness push …` passes its arguments to `git push`, so it is judged like `git push …`
-(`gatebypass.harness_push_args`, also `-mharness`, `-m harness.__main__`, interpreter options before
-`-m`: `--no-verify`, hook-disabling env, hooks-path redirection), and its exit code may not be piped
+(`gatebypass.harness_push_args`, also `-mharness`, `-m harness.__main__`, interpreter options and
+short-flag bundles before the module such as `-Bm`, `-Esm`, `-W default`: `--no-verify`, hook-disabling env, hooks-path redirection), and its exit code may not be piped
 away (`pipeverdict`: `rc_only`). The command itself also refuses `--no-verify` and an environment
 that disables hooks (`push-gates.md` §7).
 
@@ -116,8 +125,9 @@ The gates stop a well-meaning agent that takes a wrong turn; they are not a sand
 hostile one (the git hooks and CI are the backstop). Open, by design or not yet worth the
 complexity:
 
-- **commands hidden in arguments**: `xargs git push --no-verify`, `find … -exec git commit -n …`,
-  `git submodule foreach '…'`; the gate judges the command word, not commands another program runs;
+- **commands hidden in arguments**: `find … -exec git commit -n …`, `git submodule foreach '…'`,
+  `parallel`, `watch` and other runners not in the wrapper list; the gate judges the command word,
+  not commands another program runs (`xargs` and the common wrappers are peeled, §1);
 - **shell functions and substitutions**: `f() { git push --no-verify; }; f`, `git push $(echo …)`,
   back-ticks, here-docs (the lexer raises and the gate fails open), aliases or functions defined
   in a shell profile;

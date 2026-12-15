@@ -57,7 +57,9 @@ blocking, stricter `__version__` parsing for release tags).
 - **Gates** also see commands behind reserved words (`if …; then git push --no-verify`,
   `{ …; }`, `!`), `sh|bash|zsh` with bundled flags and value-taking options (`bash -lc '…'`,
   `bash -o pipefail -c '…'`; every non-option word of a `-c` call is judged, so an unknown option
-  cannot hide the command), and judge `python -m harness push …` (any spelling) like `git push …`.
+  cannot hide the command; a script that forwards `"$@"` is judged with its arguments), peel the
+  common wrappers with their option values (`timeout 600 …`, `nice -n 5 …`, `xargs …`, `env -S …`),
+  and judge `python -m harness push …` (any spelling, also `-Bm`) like `git push …`.
 - **Leak gate**: one more single-vendor URL shape (a push-notification service) moved from the
   built-in webhook rule to the private denylist; Slack / Discord webhook shapes stay built in.
 - **Fixes**: a built-in plugin name with surrounding spaces is constructed like the built-in

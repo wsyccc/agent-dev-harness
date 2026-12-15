@@ -156,6 +156,17 @@ def test_not_swallowed(cmd):
     "zsh --emulate sh -c 'git push --no-verify'",          # an option the gate does not know
     "bash --norc --posix -c 'git commit -n -m x'",
     "bash -c 'echo ok' _ 'git push --no-verify'",          # positional words are judged too
+    "zsh --emulate \"'\" -c 'git push --no-verify'",        # an unlexable option value is skipped
+    "bash -c 'git push \"$@\"' _ --no-verify",               # the script forwards its arguments
+    "sh -c 'git commit $1 -m x' sh -n",
+    "timeout 600 git push --no-verify",
+    "timeout -s KILL 600 git push --no-verify",
+    "nice -n 5 git push --no-verify",
+    "nice -5 git commit -n -m x",
+    "timeout 600 bash -c 'git push --no-verify'",
+    "echo x | xargs -n 1 git push --no-verify",
+    "env -S 'git push --no-verify'",
+    "sudo -u dev git push --no-verify",
 ])
 def test_bypass_behind_reserved_words_and_bundled_shell_flags(cmd):
     assert gatebypass.hits(cmd)
@@ -170,7 +181,12 @@ def test_bypass_behind_reserved_words_and_bundled_shell_flags(cmd):
     ("HUSKY=0 python3 -mharness push origin HEAD:main", True),
     ("HUSKY=0 python3 -m harness.__main__ push origin HEAD:main", True),
     ("HUSKY=0 python3 -X dev -m harness push origin HEAD:main", True),
+    ("HUSKY=0 python3 -Bm harness push origin HEAD:main", True),
+    ("HUSKY=0 python3 -Esm harness push origin HEAD:main", True),
+    ("HUSKY=0 python3 -W default -m harness push origin HEAD:main", True),
+    ("HUSKY=0 python3 -Wdefault -m harness push origin HEAD:main", True),
     ("python -m harness push origin HEAD:main", False),
+    ("HUSKY=0 python3 -c 'import harness' -m harness push", False),
     ("python script.py -m harness push --no-verify", False),
     ("python -m harness hold add HEAD --reason x --no-verify", False),
     ("python -m pytest --no-verify", False),
@@ -187,3 +203,21 @@ def test_shell_c_command_only_for_a_real_c_flag():
     assert gatebypass.shell_c_command(["git", "-c", "x"]) is None
     assert gatebypass.shell_c_command(["bash", "-o", "pipefail", "script.sh"]) is None
     assert gatebypass.shell_c_command(["bash", "+O", "extglob", "-c", "y"]) == "y"
+
+
+@pytest.mark.parametrize("cmd", [
+    "bash -c 'echo hi' name arg", "sh -c 'make test' -- x", "timeout 600 git push origin HEAD:main",
+    "nice -n 5 make", "bash -c 'git push \"$@\"' _ origin HEAD:main", "xargs -n 1 echo",
+])
+def test_wrappers_and_positional_words_do_not_over_block(cmd):
+    assert gatebypass.hits(cmd) == [], cmd
+
+
+def test_env_bypasses_on_a_real_environment():
+    assert gatebypass.env_bypasses({"LANG": "C.UTF-8", "HUSKY": "", "GIT_CONFIG_KEY_0": "user.name",
+                                    "GIT_CONFIG_VALUE_0": "Dev"}) == []
+    assert gatebypass.env_bypasses({"GIT_CONFIG_PARAMETERS": "'core.hookspath'='githooks' 'color.ui'='auto'"}) == []
+    assert gatebypass.env_bypasses({"GIT_CONFIG_KEY_3": "core.hooksPath", "GIT_CONFIG_VALUE_3": "githooks"}) == []
+    assert gatebypass.env_bypasses({"HUSKY": "0"}) == ["HUSKY=0"]
+    assert gatebypass.env_bypasses({"GIT_CONFIG_PARAMETERS": "'core.hookspath'='/tmp/x'"})
+    assert gatebypass.env_bypasses({"GIT_CONFIG_KEY_0": "include.path", "GIT_CONFIG_VALUE_0": "/tmp/c"})

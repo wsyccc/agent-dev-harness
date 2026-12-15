@@ -22,8 +22,9 @@ A forced push skips step 2 (the remote being ahead is then intended).
 
 This adds no way to skip anything: arguments that would skip the hook (``--no-verify`` and its
 prefixes) and an environment that disables or redirects hooks (``gatebypass.env_bypasses``:
-``HUSKY=0``, ``GIT_CONFIG_*`` setting ``core.hooksPath`` …, inline or exported) are refused, and the hook still decides and runs everything it always runs. The bash
-gate judges ``python -m harness push …`` like ``git push …`` (``gates/gatebypass.py``).
+``HUSKY=0``, ``GIT_CONFIG_*`` setting ``core.hooksPath`` …, inline or exported) are refused, and
+the hook still decides and runs everything it always runs. The bash gate judges
+``python -m harness push …`` like ``git push …`` (``gates/gatebypass.py``).
 """
 from __future__ import annotations
 

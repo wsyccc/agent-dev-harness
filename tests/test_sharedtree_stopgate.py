@@ -36,6 +36,8 @@ HOOKS = os.path.join(ROOT, "harness", "hooks")
     ("git add --renormalize", "git add --renormalize"),        # implies -u
     ("git add --a", "git add --a"),                            # older git: unique prefix of --all
     ("zsh --emulate sh -c 'git stash'", "git stash"),
+    ("zsh --emulate \"'\" -c 'git stash'", "git stash"),
+    ("timeout 60 git stash", "git stash"),
     ("git commit -m x .", "git commit ."),
     ("git commit -- :/", "git commit :/"),
 ])

@@ -159,35 +159,38 @@ contains no hold (all holds checked together). Fails closed: an unreadable ledge
 undecidable ancestry blocks.
 
 Rewritten history (`commit --amend`, `rebase`, `pull --rebase`, `cherry-pick`) carries the held
-change under a new sha, which no ancestry test sees. A hold therefore records the commit's
-`git patch-id --stable`, and the gate also compares it with the patch ids of the commits each ref
-sends (`remote..local`; for a new branch, `local --not --remotes`; at most
-`holdcli.PATCH_ID_MAX_COMMITS` per range — a larger range cannot be judged and blocks): the same
-change under another sha is blocked and the message names the new sha. Patch ids that cannot be
-computed block. The diff options are pinned (`holdcli.PATCH_DIFF_OPTS`: prefixes, renames,
-algorithm, context, textconv), so a hold and a push under different git configurations agree. A hold
-recorded without a patch id gets one computed at push time while its commit still exists. Still escaping: the held change
-squashed or edited together with other changes, and merge commits (no patch id — `hold add` says
-the hold matches that sha only). A hold whose commit no longer exists here and whose change is not in
-the push is reported stale; `release` accepts its full sha or a unique prefix (7+ characters) of it.
+change under a new sha, which no ancestry test sees. A hold therefore records the commit's `git
+patch-id --stable`, and the gate also compares it with the patch ids of the commits each ref sends
+(`remote..local`; for a new branch, `local --not --remotes`; at most `holdcli.PATCH_ID_MAX_COMMITS`
+per range — a larger range cannot be judged and blocks): the same change under another sha is
+blocked and the message names the new sha. Patch ids that cannot be computed block. The diff options
+are pinned (`holdcli.PATCH_DIFF_OPTS` and `PATCH_GIT_CONFIG`: prefixes, renames, algorithm, context,
+textconv, binary attributes, root commits, path quoting), so a hold and a push under different git
+configurations agree. A hold recorded without a patch id gets one computed at push time while its
+commit still exists. Still escaping: the held change squashed or edited together with other changes,
+and merge commits (no patch id — `hold add` says the hold matches that sha only; a merge is asked
+for its parents first, never answered with an ancestor's patch). A hold whose commit no longer
+exists here and whose change is not in the push is reported stale; `release` accepts its full sha or
+a unique prefix (7+ characters) of it.
 
 ## 7. Test-first push (`prepush/testfirst.py`, `prepush/pushfailure.py`)
 
 `git push` connects first and runs the hook second; a full suite longer than the remote's idle
-timeout gets the connection closed under it (green tests, rc 141, nothing pushed).
-`python -m harness push [git push args]` runs the full suite **before** connecting when the
-receipts say the hook would (same lock, same `run.test_one`, receipt recorded), then pushes; the
-hook still runs everything it always runs, now only needing the guard suite. Arguments that
-would skip the hook (`--no-verify` and its prefixes) and an environment that disables or redirects
-hooks (`gatebypass.env_bypasses`: `HUSKY=0`, `GIT_CONFIG_*` setting `core.hooksPath` …, inline or
-exported) are refused (rc 2), and the bash gate judges the command like `git push` (`gates.md` §1). Before the run it checks the push holds for the ref it
-is about to send (a held commit refuses the push anyway — find out before the tests, not after)
-and reads the remote branch tip (`ls-remote`, at most `LS_REMOTE_TIMEOUT_S`; a timeout = unknown):
-a remote that moved past the pushed commit dooms the push, so it says so without testing — except
-for a forced push (`-f`, `--force`, `--force-with-lease…`, `+refspec`), where that is intended. Failures are classified (`pushfailure.classify`): `ref-race` (checked first —
-the remote answered), `remote-closed` (retried once; the receipt makes it quick), `other`; git's
-rejection lines are replayed. The advice for a race is *merge*, not rebase (a new sha voids the
-receipt). `--help` anywhere never connects.
+timeout gets the connection closed under it (green tests, rc 141, nothing pushed). `python -m
+harness push [git push args]` runs the full suite **before** connecting when the receipts say the
+hook would (same lock, same `run.test_one`, receipt recorded), then pushes; the hook still runs
+everything it always runs, now only needing the guard suite. Arguments that would skip the hook
+(`--no-verify` and its prefixes) and an environment that disables or redirects hooks
+(`gatebypass.env_bypasses`: `HUSKY=0`, `GIT_CONFIG_*` setting `core.hooksPath` …, inline or
+exported) are refused (rc 2), and the bash gate judges the command like `git push` (`gates.md` §1).
+Before the run it checks the push holds for the ref it is about to send (a held commit refuses the
+push anyway — find out before the tests, not after) and reads the remote branch tip (`ls-remote`, at
+most `LS_REMOTE_TIMEOUT_S`; a timeout = unknown): a remote that moved past the pushed commit dooms
+the push, so it says so without testing — except for a forced push (`-f`, `--force`,
+`--force-with-lease…`, `+refspec`), where that is intended. Failures are classified
+(`pushfailure.classify`): `ref-race` (checked first — the remote answered), `remote-closed` (retried
+once; the receipt makes it quick), `other`; git's rejection lines are replayed. The advice for a
+race is *merge*, not rebase (a new sha voids the receipt). `--help` anywhere never connects.
 
 ## 8. Branch check (`prepush/branchcheck.py`)
 

@@ -74,11 +74,13 @@ PATCH_ID_MAX_COMMITS = 2000
 
 
 #: Diff options pinned for patch ids: a hold and the push that checks it may run under different
-#: git configurations (``diff.noprefix``, ``diff.renames``, ``diff.algorithm``, textconv …), and
-#: every one of those changes the diff text and so the patch id.
-PATCH_DIFF_OPTS = ("--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/",
-                   "--dst-prefix=b/", "--diff-algorithm=myers", "--indent-heuristic", "-U3",
-                   "--ignore-submodules=none")
+#: git configurations (``diff.noprefix``, ``diff.renames``, ``diff.algorithm``, textconv, a
+#: ``-diff`` attribute, ``log.showRoot`` …), and every one of those changes the diff text and so
+#: the patch id. ``core.quotePath`` is pinned through ``-c`` (:data:`PATCH_GIT_CONFIG`).
+PATCH_DIFF_OPTS = ("--no-color", "--no-ext-diff", "--no-textconv", "--text", "--root", "--no-renames",
+                   "--src-prefix=a/", "--dst-prefix=b/", "--diff-algorithm=myers", "--indent-heuristic",
+                   "-U3", "--ignore-submodules=none")
+PATCH_GIT_CONFIG = ("-c", "core.quotePath=true")
 
 
 def _patch_id_lines(repo: str, rng: List[str]) -> Optional[Dict[str, str]]:
@@ -88,7 +90,7 @@ def _patch_id_lines(repo: str, rng: List[str]) -> Optional[Dict[str, str]]:
     cnt = _git(repo, "rev-list", "--count", "--no-merges", *rng)
     if cnt.returncode != 0 or not cnt.stdout.strip().isdigit() or int(cnt.stdout) > PATCH_ID_MAX_COMMITS:
         return None
-    log = _git(repo, "log", "-p", "--no-merges", *PATCH_DIFF_OPTS, "--format=commit %H", *rng)
+    log = _git(repo, *PATCH_GIT_CONFIG, "log", "-p", "--no-merges", *PATCH_DIFF_OPTS, "--format=commit %H", *rng)
     if log.returncode != 0:
         return None
     if not log.stdout.strip():
@@ -121,7 +123,11 @@ def patch_ids(repo: str):
 
 
 def commit_patch_id(repo: str, sha: str) -> str:
-    """The patch id of one commit; ``""`` for merges, empty commits, or when git fails."""
+    """The patch id of one commit; ``""`` for merges, empty commits, or when git fails.
+    (``log --no-merges -1 <merge>`` would answer with an ancestor's patch, so merges are asked first.)"""
+    parents = _git(repo, "rev-list", "--parents", "-n", "1", sha)
+    if parents.returncode != 0 or len(parents.stdout.split()) != 2:
+        return ""
     ids = _patch_id_lines(repo, ["-1", sha])
     return next(iter(ids), "") if ids else ""
 

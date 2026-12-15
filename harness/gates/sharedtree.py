@@ -136,12 +136,15 @@ def hits(cmd: str, *, _depth: int = 0) -> List[dict]:
             inners = [" ".join(toks[1:])]
         if inners:
             if _depth < 3:
-                for k, inner in enumerate(inners):
+                lexed = 0
+                for inner in inners:
                     try:
                         out.extend(hits(inner, _depth=_depth + 1))
+                        lexed += 1
                     except shellsplit.LexError:
-                        if k == 0:
-                            raise
+                        continue
+                if not lexed:
+                    raise shellsplit.LexError("no word of the -c call can be lexed")
             continue
         verb, _top, args = gatebypass.git_subcommand(toks)
         if verb == "stash":

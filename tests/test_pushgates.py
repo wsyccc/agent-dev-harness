@@ -203,6 +203,37 @@ def test_patch_ids_do_not_depend_on_the_diff_configuration(tmp_path):
     assert HC.gate(r, "refs/heads/main %s refs/heads/main %s\n" % (new, ZERO), "origin") == 1
 
 
+def test_patch_ids_ignore_quoting_and_binary_attributes(tmp_path):
+    r = str(tmp_path / "r")
+    make_repo(r, commits=1)
+    with open(os.path.join(r, "naïve.txt"), "w") as f:
+        f.write("x\n")
+    g(r, "add", "naïve.txt")
+    g(r, "commit", "-qm", "non-ascii name")
+    held = g(r, "rev-parse", "HEAD")
+    assert HC.main(["--repo", r, "add", held, "--reason", "waiting for the owner's review"]) == 0
+    g(r, "commit", "--amend", "-qm", "reworded")
+    new = g(r, "rev-parse", "HEAD")
+    g(r, "config", "core.quotePath", "false")
+    with open(os.path.join(r, ".git", "info", "attributes"), "w") as f:
+        f.write("*.txt -diff\n")
+    assert HC.gate(r, "refs/heads/main %s refs/heads/main %s\n" % (new, ZERO), "origin") == 1
+
+
+def test_a_merge_has_no_patch_id(tmp_path):
+    r = str(tmp_path / "r")
+    make_repo(r, commits=1)
+    g(r, "checkout", "-q", "-b", "side")
+    with open(os.path.join(r, "s.txt"), "w") as f:
+        f.write("s")
+    g(r, "add", "s.txt")
+    g(r, "commit", "-qm", "side")
+    g(r, "checkout", "-q", "main")
+    g(r, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    assert HC.commit_patch_id(r, g(r, "rev-parse", "HEAD")) == ""
+    assert HC.commit_patch_id(r, g(r, "rev-parse", "side")) != ""
+
+
 def test_a_range_too_large_for_patch_ids_blocks(tmp_path, monkeypatch, capsys):
     r, new = _amend_held_tip(tmp_path)
     monkeypatch.setattr(HC, "PATCH_ID_MAX_COMMITS", 2)

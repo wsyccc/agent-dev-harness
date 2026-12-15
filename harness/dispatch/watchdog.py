@@ -247,10 +247,10 @@ class Watchdog:
             return None
         self.c.rounds += 1 if count else 0
         self.io.log("resume", reason=reason, round=self.c.rounds)
-        started = self.io.wall()
+        started = self.io.mono()                        # monotonic: a sleeping laptop is not work
         rc = self.io.run_turn(self.resume_prompt + "\n\n(watchdog: %s)" % reason)
         self.c.own_ended_at = self.io.wall()
-        if self.c.own_ended_at - started >= self.lim.worked_turn_s:
+        if self.io.mono() - started >= self.lim.worked_turn_s:
             self.c.limited_wait_s = 0.0                 # the turn did real work before any new limit
         after, _ = self.io.state()
         if after.state == S.EMPTY or after.uuid == before_uuid:

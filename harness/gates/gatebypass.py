@@ -218,12 +218,19 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
             if depth < 3:
                 scoped = dict(exported)
                 scoped.update(env)
-                for k, inner in enumerate(inners):
+                lexed = 0
+                for inner in inners:
                     try:
                         out.extend(_hits(inner, table, allowed_hooks_paths, dict(scoped), depth + 1))
+                        lexed += 1
                     except shellsplit.LexError:
-                        if k == 0:
-                            raise                  # the command string itself: callers fail open
+                        continue           # maybe an unknown option's value; judge the others
+                if not lexed:
+                    raise shellsplit.LexError("no word of the -c call can be lexed")   # callers fail open
+            pos = positional_bypass(toks)
+            if pos:
+                out.append({"kind": "no_verify", "verb": os.path.basename(toks[0]) + " -c", "token": pos,
+                            "disables": "hooks of a command the script runs with its arguments (\"$@\")"})
             continue
         verb, top, args = git_subcommand(toks)
         if not verb:
@@ -299,6 +306,43 @@ def shell_c_commands(toks: List[str]) -> List[str]:
     return words if has_c else []
 
 
+_POSITIONAL_REF = re.compile(r"\$(?:[@*1-9]|\{[@*1-9])")
+
+
+def positional_bypass(toks: List[str]) -> Optional[str]:
+    """``bash -c 'git push "$@"' _ --no-verify``: a hook-skip spelling among the words after a
+    command string that uses its positional parameters. Everything after the first non-option
+    word is positional (the shell stops parsing options there), whatever it starts with."""
+    words = shell_c_commands(toks)
+    if not words:
+        return None
+    first = None
+    pending = 0
+    for i, t in enumerate(toks[1:], 1):            # the index of the first non-option word
+        if pending:
+            pending -= 1
+            continue
+        if t == "--":
+            continue
+        if t.startswith("--"):
+            pending = 1 if t in _SHELL_VALUE_LONG else 0
+            continue
+        if len(t) > 1 and t[0] in "-+":
+            pending = sum(1 for ch in t[1:] if ch in "oO")
+            continue
+        first = i
+        break
+    if first is None:
+        return None
+    scripts = [w for w in words if _POSITIONAL_REF.search(w)]
+    if not scripts:
+        return None
+    for w in toks[first + 1:]:
+        if _is_no_verify("commit", w) or _is_no_verify("push", w):
+            return w
+    return None
+
+
 def shell_c_command(toks: List[str]) -> Optional[str]:
     """The first of :func:`shell_c_commands` (None when there is none)."""
     words = shell_c_commands(toks)
@@ -318,36 +362,63 @@ def harness_push_args(toks: List[str]) -> Optional[List[str]]:
     i = 1
     while i < len(toks):
         t = toks[i]
-        if t == "-m" or (t.startswith("-m") and len(t) > 2):
-            mod = t[2:] if t != "-m" else (toks[i + 1] if i + 1 < len(toks) else "")
-            rest = toks[i + (1 if t != "-m" else 2):]
-            if mod.endswith(".__main__"):
-                mod = mod[:-len(".__main__")]
-            if mod == "harness.prepush.testfirst":
-                return rest
-            if mod == "harness" and rest[:1] == ["push"]:
-                return rest[1:]
-            return None
+        i += 1
         if t in _PY_VALUE_OPTS:
-            i += 2
-            continue
-        if t.startswith("-"):
             i += 1
             continue
-        return None                                    # a script: not the module
+        if t == "-" or not t.startswith("-") or t.startswith("--"):
+            if t.startswith("--") and t != "--":
+                continue                               # --version, --check-hash-based-pycs=… (rare)
+            return None                                # a script, stdin or `--`: not the module
+        for k, ch in enumerate(t[1:], 2):              # a short bundle: -Bm, -Esm, -Wdefault
+            if ch == "c":
+                return None                            # -c: a program string, not the module
+            if ch in "WX":
+                if k == len(t):
+                    i += 1                             # the value is the next word
+                break                                  # else the rest of the word is the value
+            if ch == "m":
+                mod = t[k:] if k < len(t) else (toks[i] if i < len(toks) else "")
+                rest = toks[i:] if k < len(t) else toks[i + 1:]
+                return _harness_push_rest(mod, rest)
     return None
 
 
-def env_bypasses(environ: Mapping[str, str], *, extra_envs: Optional[Mapping[str, tuple]] = None) -> List[str]:
+def _harness_push_rest(mod: str, rest: List[str]) -> Optional[List[str]]:
+    if mod.endswith(".__main__"):
+        mod = mod[:-len(".__main__")]
+    if mod == "harness.prepush.testfirst":
+        return rest
+    if mod == "harness" and rest[:1] == ["push"]:
+        return rest[1:]
+    return None
+
+
+_PARAM_PAIR = re.compile(r"'([^']*)'(?:='([^']*)')?")
+
+
+def env_bypasses(environ: Mapping[str, str], *, extra_envs: Optional[Mapping[str, tuple]] = None,
+                 allowed_hooks_paths: Sequence[str] = ("githooks",)) -> List[str]:
     """``NAME=value`` of each variable in ``environ`` that disables or redirects hooks of a push
-    (the families 2 and 3 above, judged on a real environment: an unknowable value cannot occur)."""
+    (the families 2 and 3 above, judged on a real environment). An empty value is unset for the
+    tools that read it; a hooks path in ``allowed_hooks_paths`` redirects nothing."""
     table = dict(DEFAULT_GATE_ENVS)
     table.update(extra_envs or {})
     out = []
     for name in sorted(environ):
-        if name in table or name == "GIT_CONFIG_PARAMETERS" or name.startswith("GIT_CONFIG_KEY_"):
-            if env_disables(name, environ[name], table):
-                out.append("%s=%s" % (name, environ[name]))
+        value = environ[name]
+        if name in table:
+            if value != "" and env_disables(name, value, table):
+                out.append("%s=%s" % (name, value))
+        elif name == "GIT_CONFIG_PARAMETERS":
+            for key, val in _PARAM_PAIR.findall(value or ""):
+                if _redirecting_key(key) and not (key.lower() == HOOKS_PATH_KEY and val in allowed_hooks_paths):
+                    out.append("%s=%s" % (name, value))
+                    break
+        elif name.startswith("GIT_CONFIG_KEY_") and _redirecting_key(value):
+            val = environ.get("GIT_CONFIG_VALUE_" + name[len("GIT_CONFIG_KEY_"):], "")
+            if not (value.strip().lower() == HOOKS_PATH_KEY and val in allowed_hooks_paths):
+                out.append("%s=%s" % (name, value))
     return out
 
 

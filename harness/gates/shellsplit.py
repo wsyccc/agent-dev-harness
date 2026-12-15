@@ -21,8 +21,27 @@ from typing import List, Tuple
 
 OPERATORS = ("&&", "||", "|&", ";;", "|", ";", "&", "(", ")", "\n")
 _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-#: Wrappers that run the rest of the line as the real command.
-WRAPPERS = frozenset({"env", "command", "builtin", "exec", "nohup", "time", "nice", "sudo"})
+#: Wrappers that run the rest of the line as the real command -> their options that take a value
+#: as the next word (an option not listed is taken as a flag; ``--opt=value`` is one word).
+WRAPPER_VALUE_OPTS = {
+    "env": frozenset({"-u", "--unset", "-C", "--chdir"}),
+    "command": frozenset(), "builtin": frozenset(), "nohup": frozenset(),
+    "exec": frozenset({"-a"}),
+    "time": frozenset({"-f", "--format", "-o", "--output"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "sudo": frozenset({"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir", "-h", "--host",
+                       "-p", "--prompt", "-r", "--role", "-t", "--type", "-U", "--other-user", "-T",
+                       "--command-timeout"}),
+    "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
+    "stdbuf": frozenset({"-i", "--input", "-o", "--output", "-e", "--error"}),
+    "ionice": frozenset({"-c", "--class", "-n", "--classdata", "-t"}),
+    "caffeinate": frozenset({"-t", "-w"}),
+    "xargs": frozenset({"-I", "-L", "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars", "-d",
+                        "--delimiter", "-E", "-a", "--arg-file"}),
+}
+WRAPPERS = frozenset(WRAPPER_VALUE_OPTS)
+#: Positional words a wrapper takes before the command (``timeout 600 git push``).
+WRAPPER_POSITIONALS = {"timeout": 1}
 #: Reserved words that can open a simple command (``if git push …``, ``then HUSKY=0 git push``,
 #: ``{ git push …; }``, ``! git commit …``): the command after them is what runs.
 KEYWORDS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
@@ -140,12 +159,24 @@ def split_prefix(toks: List[str]) -> Tuple[dict, List[str]]:
             env[k] = v
             rest.pop(0)
             continue
-        if os.path.basename(t) in WRAPPERS:
+        name = os.path.basename(t)
+        if name in WRAPPERS:
             rest.pop(0)
+            values = WRAPPER_VALUE_OPTS[name]
             while rest and rest[0].startswith("-") and rest[0] != "--":
-                rest.pop(0)  # wrapper flags (env -i, nice -n is imprecise but harmless here)
+                opt = rest.pop(0)
+                if name == "env" and opt in ("-S", "--split-string") and rest:
+                    rest = rest.pop(0).split() + rest   # env -S 'cmd args': the string is the command
+                    continue
+                if name == "nice" and re.fullmatch(r"-[0-9]+", opt):
+                    continue                             # nice -5
+                if opt in values and rest:
+                    rest.pop(0)                          # the option's value
             if rest and rest[0] == "--":
                 rest.pop(0)
+            for _ in range(WRAPPER_POSITIONALS.get(name, 0)):
+                if rest:
+                    rest.pop(0)                          # timeout's DURATION
             continue
         break
     return env, rest
