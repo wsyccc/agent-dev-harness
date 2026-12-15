@@ -55,3 +55,8 @@ def test_version_must_be_one_plain_assignment():
     assert RE.version_of('__version__ = "0.2.0"\n__version__ = "0.3.0"\n') is None
     assert RE.problems("v0.2.0\n", version_source='__version__ = "0.2.0"\n', changelog="## 0.2.0\n",
                        on_release_branch=True, cfg=dict(RE.DEFAULTS))
+
+
+def test_version_is_not_taken_when_a_later_statement_changes_it():
+    assert RE.version_of('__version__ = "0.2.0"\n__version__ += "-dev"\n') is None
+    assert RE.version_of('__version__ = "0.2.0"\n__version__: str\n') is None

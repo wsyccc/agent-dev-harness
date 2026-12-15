@@ -139,3 +139,21 @@ def test_swallowed(cmd, family):
 ])
 def test_not_swallowed(cmd):
     assert pipeverdict.swallowed_rc(cmd) == [], cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "if true; then git push --no-verify; fi",
+    "{ git push --no-verify; }",
+    "! git commit -n -m x",
+    "while true; do HUSKY=0 git push; done",
+    "bash -lc 'git push --no-verify'",
+    "bash -l -c 'git push --no-verify'",
+])
+def test_bypass_behind_reserved_words_and_bundled_shell_flags(cmd):
+    assert gatebypass.hits(cmd)
+
+
+def test_shell_c_command_only_for_a_real_c_flag():
+    assert gatebypass.shell_c_command(["bash", "script.sh", "-c"]) is None
+    assert gatebypass.shell_c_command(["zsh", "-ec", "x"]) == "x"
+    assert gatebypass.shell_c_command(["git", "-c", "x"]) is None

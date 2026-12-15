@@ -17,5 +17,9 @@
 #
 # What usually belongs here: company and product names, private repo names, colleagues' names and
 # handles, machine / host names, internal domains, private ticket-id shapes, internal tool names.
-# Built-in rules already cover secrets, private IP ranges, personal email addresses, chat-tool id
-# shapes and home-directory paths - no need to repeat those.
+# Also the id / domain shapes of the vendor tools you use (chat, docs, ticketing): they are not
+# built in, because a public rule naming a vendor tells everyone which tools you use. E.g.
+#   re:\bxy_[0-9a-f]{32}\b    an opaque user-id shape of some tool
+#   re:\b[a-z0-9-]+\.chat-vendor\.example\b   a tenant sub-domain
+# Built-in rules already cover secrets, private IP ranges, personal email addresses and
+# home-directory paths - no need to repeat those.

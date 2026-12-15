@@ -35,6 +35,10 @@ gate's own configuration (`HARNESS_LEAK_DENYLIST`, `HARNESS_PRIVATE_DIR`, `HARNE
 `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_SYSTEM` / `GIT_GRAFT_FILE`, inline on a commit / push as
 disabling it.
 
+Reserved words that open a command (`if`, `then`, `do`, `while`, `!`, `{` …) are peeled before
+judging (`shellsplit.KEYWORDS`), and `sh|bash|zsh` with bundled flags (`-lc`, `-ec`) is a `-c` call
+(`gatebypass.shell_c_command`).
+
 Lexing failure -> allow with a trace (a gate that deadlocks innocent commits is worse); a positive
 verdict always blocks; there is no escape hatch.
 
@@ -45,8 +49,9 @@ module docstring for the table and the allowed idioms (`| grep -q`, `| tee file`
 
 ## 3. `gates/shellsplit.py`
 
-The conservative lexer both gates (and the read gate) share. Here-docs, `$( … )` contents,
-`{ …; }` groups and `case` are out of scope and raise `LexError`; callers fail open.
+The conservative lexer both gates (and the read gate) share. Here-docs raise `LexError` (callers
+fail open); `$( … )` / back-tick substitutions and `case` are not understood (see Known limits);
+`{ …; }` groups and reserved words are peeled by `split_prefix`.
 
 ## 4. `gates/readgate.py` — read before you write
 
@@ -67,6 +72,23 @@ the result, then write.
 `block_gate_bypass.py` and `require_pipe_verdict.py` are standalone hooks for any repo (wiring
 example: `harness/hooks/settings.example.json`). This repo's own wiring is the combined
 `devtools/hooks/bash_gate.py`.
+
+## Known limits
+
+The gates stop a well-meaning agent that takes a wrong turn; they are not a sandbox against a
+hostile one (the git hooks and CI are the backstop). Open, by design or not yet worth the
+complexity:
+
+- **commands hidden in arguments**: `xargs git push --no-verify`, `find … -exec git commit -n …`,
+  `git submodule foreach '…'`; the gate judges the command word, not commands another program runs;
+- **shell functions and substitutions**: `f() { git push --no-verify; }; f`, `git push $(echo …)`,
+  back-ticks, here-docs (the lexer raises and the gate fails open), aliases or functions defined
+  in a shell profile;
+- **read gate, failed reads**: a `Read` call counts when it is issued, not when it succeeds — the
+  gate reads tool calls only (tool results also carry the deny message, see §4), so a read of a
+  file that errored still unlocks writes;
+- the bash gate refuses the leak gate's configuration set inline on a commit / push; a value
+  exported earlier in the same shell is honoured (that is where the real value lives).
 
 ## Pitfalls
 

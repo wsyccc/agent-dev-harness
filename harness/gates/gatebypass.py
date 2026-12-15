@@ -211,10 +211,8 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
                     k, _, v = t.partition("=")
                     exported[k] = v
             continue
-        inner = None
-        if os.path.basename(toks[0]) in _SHELLS and "-c" in toks[1:-1]:
-            inner = toks[toks.index("-c", 1) + 1]
-        elif toks[0] == "eval":
+        inner = shell_c_command(toks)
+        if inner is None and toks[0] == "eval":
             inner = " ".join(toks[1:])
         if inner is not None:
             if depth < 3:
@@ -255,6 +253,24 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
             out.append({"kind": "hooks_path", "verb": verb, "token": hp,
                         "disables": "all git hooks (hooks path redirected)"})
     return out
+
+
+def shell_c_command(toks: List[str]) -> Optional[str]:
+    """The command string of ``sh|bash|zsh … -c '<cmd>'``, also with bundled flags (``-lc``,
+    ``-ec``) and options before ``-c``; ``None`` when ``toks`` is not such a call."""
+    if not toks or os.path.basename(toks[0]) not in _SHELLS:
+        return None
+    seen_c = False
+    for t in toks[1:]:
+        if t == "--":
+            continue
+        if t.startswith("-") and not t.startswith("--"):
+            seen_c = seen_c or "c" in t[1:]
+            continue
+        if t.startswith("--"):
+            continue
+        return t if seen_c else None
+    return None
 
 
 def _is_no_verify(verb: str, a: str) -> bool:

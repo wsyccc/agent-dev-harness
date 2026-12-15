@@ -177,8 +177,8 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
   except to disable the gate. There is no escape-hatch variable: an escape hatch becomes the default
   path.
 - **Nothing private leaves the machine** — `harness/leakguard/`. Commits and pushes are scanned for
-  secrets, private network addresses, personal emails, chat-tool ids, home paths and a private
-  denylist of names kept *outside* the repo; a push scans the full pushed tree plus every new
+  secrets, private network addresses, personal emails, home paths and a private denylist kept
+  *outside* the repo (names, plus the id shapes of the vendor tools a deployment uses); a push scans the full pushed tree plus every new
   commit, so content added and removed inside one push is still caught. A missing denylist blocks
   ("cannot judge" is not "clean"), and findings are printed masked because CI logs are public too.
 - **Read before you write** — `harness/gates/readgate.py`. A Write/Edit hook checks the session

@@ -49,6 +49,16 @@ blocking, stricter `__version__` parsing for release tags).
   gate's own configuration (and `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_SYSTEM` / `GIT_GRAFT_FILE`)
   inline on a commit or push. New generic read gate `harness.gates.readgate` (piped / redirected readers do not
   count; relative paths follow `cd`).
+- **Leak gate rules are vendor-neutral**: the built-in chat-tool id / tenant-domain shapes (and one
+  vendor's bot-webhook path) are gone — a public rule naming a vendor tells everyone which tools a
+  deployment uses. **Callers who relied on them add those shapes to their private denylist as
+  `re:` entries** (template: `examples/private/leak-denylist.txt`). The `chat-id` category is gone.
+- **CI** pins the gitleaks action by commit SHA (the `v2` release).
+- **Gates** also see commands behind reserved words (`if …; then git push --no-verify`,
+  `{ …; }`, `!`) and `sh|bash|zsh` with bundled flags (`bash -lc '…'`).
+- **Fixes**: a built-in plugin name with surrounding spaces is constructed like the built-in
+  (it resolved to it but was called like a third-party factory); a release tag is refused when a
+  later statement changes `__version__` (`+=`, annotations).
 - **Split classifier**: `python -m harness split-classify` (first-match rules, leak-hit counts,
   reproducible table).
 - **Dev contract**: `AGENTS.md`, `REVIEW_GUIDE.md`, `docs/` knowledge base, `devtools/setup-dev`,

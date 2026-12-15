@@ -17,6 +17,11 @@ without an allowlist entry:
 Tests that need a *matching* sample must build it at runtime (``"AKIA" + "Z" * 16``) — a literal
 sample in a test file is exactly what the tree scan is there to catch.
 
+Vendor-specific id shapes (chat-tool user / group / document ids, tenant domains) are *not*
+built in: which tools a deployment uses is itself private, and a public rule naming them says so.
+Add the shapes of the tools you use to your private denylist as ``re:`` entries
+(``examples/private/leak-denylist.txt``).
+
 Note for maintainers: every pattern below is written so that its own source text does not match
 it (e.g. the key-block header is split by a group); the tree scan reads this file too.
 """
@@ -26,7 +31,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Optional, Pattern, Tuple
 
-SECRET, NETWORK, IDENTITY, CHAT, PATH = "secret", "network", "identity", "chat-id", "path"
+SECRET, NETWORK, IDENTITY, PATH = "secret", "network", "identity", "path"
 
 _PLACEHOLDER = re.compile(r"example|test|dummy|fake|changeme|change-me|placeholder|your|xxx|redacted|<|>|\$\{|\{\{|\*\*\*",
                           re.I)
@@ -83,7 +88,7 @@ RULES: Tuple[Rule, ...] = (
     _r("jwt", SECRET, r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
     _r("webhook-url", SECRET,
        r"https://(?:hooks\.slack\.com/services|discord(?:app)?\.com/api/webhooks)/[A-Za-z0-9/_-]{16,}"
-       r"|/open-apis/bot/v2/hook/[0-9a-fA-F-]{16,}|\bapi\.day\.app/[A-Za-z0-9]{10,}"),
+       r"|\bapi\.day\.app/[A-Za-z0-9]{10,}"),
     # NAME = value where NAME ends in a credential word (GITHUB_TOKEN, MY_API_KEY, client_secret …):
     # a quoted value of 12+ chars, or an unquoted 16+ char token mixing letters and digits (so code
     # such as `token = make_token(x)` or `password = None` is not a finding).
@@ -102,12 +107,6 @@ RULES: Tuple[Rule, ...] = (
     _r("tailnet-host", NETWORK, r"(?i)\b[a-z0-9-]+\.[a-z0-9-]+\.ts\.net\b"),
     # ── identity ─────────────────────────────────────────────────────────────────────────────
     _r("email", IDENTITY, r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}", exempt=_safe_email),
-    # ── chat-tool ids (Lark / Feishu shapes) ─────────────────────────────────────────────────
-    _r("lark-open-id", CHAT, r"\bo[ucn]_[0-9a-f]{32}\b"),
-    _r("lark-doc-token", CHAT, r"\b(?:bascn|basc[nu]|doccn|doxcn|wikcn|shtcn|bmncn|fldcn|boxcn|nodcn)[0-9A-Za-z]{10,}\b"),
-    _r("lark-table-id", CHAT, r"\btbl[0-9A-Za-z]{14,16}\b"),
-    _r("lark-tenant-domain", CHAT,
-       r"(?i)\b(?!open\.|www\.|applink\.)[a-z0-9-]+\.(?:feishu\.cn|feishu\.net|larksuite\.com|larkoffice\.com)\b"),
     # ── local paths ──────────────────────────────────────────────────────────────────────────
     _r("home-path", PATH, r"/(?:Users|home)/" + _SAFE_HOME + r"[A-Za-z0-9._-]+"
        r"|\b[A-Za-z]:\\\\?Users\\\\?" + _SAFE_HOME + r"[A-Za-z0-9._-]+"),

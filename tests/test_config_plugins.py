@@ -108,3 +108,13 @@ def test_third_party_factories_get_cfg_only_when_they_take_it():
     cfg = C.resolve({}, {})
     assert PL._construct(_WithCfg, cfg).cfg is cfg
     assert PL._construct(_NoArgs, cfg).ok
+
+
+def test_builtin_names_are_normalised_the_same_way_for_resolution_and_construction(tmp_path):
+    # resolve() strips the name; construction used to compare the unstripped one, so " local_json"
+    # resolved to the built-in class but was built like a third-party factory (wrong arguments).
+    cfg = C.resolve({"HARNESS_TRACKER": " local_json ", "HARNESS_TRACKER_FILE": str(tmp_path / "t.json")}, {})
+    t = PL.make_tracker(cfg)
+    assert type(t).__name__ == "LocalJsonTracker"
+    with pytest.raises(ValueError):
+        PL.make_codehost(C.resolve({"HARNESS_CODEHOST": "github "}, {}))   # still demands its login

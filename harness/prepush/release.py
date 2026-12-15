@@ -21,7 +21,9 @@ from typing import Callable, List, Optional
 
 TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
 _VERSION_RE = re.compile(r"^__version__\s*=\s*([\"'])([^\"']+)\1[ \t]*(?:#[^\n]*)?$", re.M)
-_ANY_VERSION = re.compile(r"^__version__\s*[:=]", re.M)
+#: Any statement that starts with ``__version__`` (assignment, annotation, ``+=`` …): there must be
+#: exactly one, the plain one, or a later statement could change the value at runtime.
+_ANY_VERSION = re.compile(r"^\s*__version__\b", re.M)
 DEFAULTS = {"version_file": "harness/__init__.py", "changelog": "CHANGELOG.md", "release_branch": "main"}
 
 

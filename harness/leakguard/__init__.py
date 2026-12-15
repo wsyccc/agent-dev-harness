@@ -8,9 +8,10 @@ pushed commit) — and blocks on any finding. There is no skip switch.
 Two kinds of rules:
 
 * **built-in shapes** (:mod:`.rules`, public): secrets (key blocks, cloud / VCS / model-vendor
-  tokens, credential assignments), private network addresses, personal email addresses, chat-tool
-  ids, home-directory paths. Shapes, never real values;
-* **a private denylist** (:mod:`.denylist`): company, product, repo, people and machine names. The
+  tokens, credential assignments), private network addresses, personal email addresses,
+  home-directory paths. Shapes, never real values;
+* **a private denylist** (:mod:`.denylist`): company, product, repo, people and machine names, and
+  the id / domain shapes of the vendor tools a deployment uses (``re:`` entries). The
   real list lives *outside* the public repo (``HARNESS_LEAK_DENYLIST``); the repo only ships the
   scanner and an empty template. A configured-but-missing denylist blocks: "cannot judge" is not
   "clean".

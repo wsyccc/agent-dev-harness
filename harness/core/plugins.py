@@ -53,7 +53,7 @@ def make_tracker(cfg: Optional[C.Config] = None):
     """The configured ``IssueTracker``. Built-ins take their settings from ``cfg``; a third-party
     spec must be a zero-argument callable or accept ``cfg``."""
     cfg = cfg or C.load()
-    name = cfg.str("HARNESS_TRACKER")
+    name = cfg.str("HARNESS_TRACKER").strip()     # the same normalisation as spec_for
     cls = resolve("tracker", name)
     if name == "local_json":
         return cls(cfg.path("HARNESS_TRACKER_FILE"))
@@ -62,7 +62,7 @@ def make_tracker(cfg: Optional[C.Config] = None):
 
 def make_codehost(cfg: Optional[C.Config] = None):
     cfg = cfg or C.load()
-    name = cfg.str("HARNESS_CODEHOST")
+    name = cfg.str("HARNESS_CODEHOST").strip()
     cls = resolve("codehost", name)
     if name == "github":
         return cls(cfg.str("HARNESS_CODEHOST_LOGIN") or None, gh=cfg.str("HARNESS_GH_BIN"))

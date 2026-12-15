@@ -42,11 +42,6 @@ SHOULD_HIT = [
     ("box.tail" + "1234.ts.net", "tailnet-host"),
     ("mail jane.doe" + "@" + "corp.io", "email"),
     ("remote git" + "@" + "git.corp.io:team/repo.git", "email"),          # ssh login on a private host
-    ("ou_" + HEX32, "lark-open-id"),
-    ("oc_" + HEX32, "lark-open-id"),
-    ("tbl" + "AbCdEf0123456789", "lark-table-id"),
-    ("doxcn" + "AbCdEf012345", "lark-doc-token"),
-    ("https://acme" + ".feishu.cn/base/x", "lark-tenant-domain"),
     ("/Users/" + "jdoe/src", "home-path"),
     ("/home/" + "jdoe/.ssh", "home-path"),
 ]
@@ -56,7 +51,7 @@ SHOULD_PASS = [
     "123+bot" + "@users.noreply.github.com", "docs ip 192.0.2.10 and 203.0.113.5", "10.5 seconds",
     "version 10.1.2", "/Users/" + "you/project", "/home/" + "runner/work", "sk-" + "test-" + "x" * 40,
     "api_key = 'your-api-key-here-1234'", "token = '<insert token here>'", "@dataclass", "a@b",
-    "https://open.feishu.cn/open-apis/x", "--no-verify is forbidden", "ou_short", "pkg@1.2.3",
+    "--no-verify is forbidden", "pkg@1.2.3",
 ]
 
 
@@ -70,6 +65,16 @@ def test_builtin_rules_hit(text, rule):
 @pytest.mark.parametrize("text", SHOULD_PASS)
 def test_builtin_rules_leave_placeholders_alone(text):
     assert rules_hit(text) == []
+
+
+def test_builtin_rules_are_vendor_neutral():
+    # Vendor-specific id / domain shapes belong in the private denylist: a public rule that names
+    # a chat or docs vendor tells everyone which tools a deployment uses.
+    assert {r.category for r in RL.RULES} == {RL.SECRET, RL.NETWORK, RL.IDENTITY, RL.PATH}
+    opaque_id = "zq" + "_" + HEX32
+    assert rules_hit(opaque_id) == []
+    term = D.compile_entry("re:\\bzq_[0-9a-f]{32}\\b")
+    assert term.search("user " + opaque_id)
 
 
 def test_rule_sources_do_not_match_themselves():

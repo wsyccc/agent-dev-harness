@@ -6,9 +6,12 @@ This lexer handles quoting (``'…'``, ``"…"``, backslash escapes), the contro
 ``; & && || | |& ( )`` and newlines, and keeps redirections such as ``2>&1`` / ``&>file`` inside the
 word they belong to.
 
-Out of scope (callers must treat a :class:`LexError` as "cannot judge" and fail **open**):
-here-doc bodies, ``$( … )`` / backtick substitution contents, ``{ …; }`` groups, ``case`` syntax.
-A gate that guesses wrong on exotic syntax is worse than one that admits it cannot judge.
+Here-docs raise :class:`LexError` (callers treat it as "cannot judge" and fail **open**). Not
+understood, but not an error either: ``$( … )`` / backtick substitutions (the ``(`` / ``)`` split
+them into separate segments, so the substituted text is not seen as an argument) and ``case``
+syntax. ``{ …; }`` groups and reserved words are handled by :func:`split_prefix` peeling
+:data:`KEYWORDS`. A gate that guesses wrong on exotic syntax is worse than one that admits it
+cannot judge.
 """
 from __future__ import annotations
 
@@ -20,6 +23,9 @@ OPERATORS = ("&&", "||", "|&", ";;", "|", ";", "&", "(", ")", "\n")
 _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 #: Wrappers that run the rest of the line as the real command.
 WRAPPERS = frozenset({"env", "command", "builtin", "exec", "nohup", "time", "nice", "sudo"})
+#: Reserved words that can open a simple command (``if git push …``, ``then HUSKY=0 git push``,
+#: ``{ git push …; }``, ``! git commit …``): the command after them is what runs.
+KEYWORDS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
 
 
 class LexError(ValueError):
@@ -118,7 +124,7 @@ def segments(cmd: str) -> List[List[str]]:
 
 
 def split_prefix(toks: List[str]) -> Tuple[dict, List[str]]:
-    """Peel leading ``NAME=value`` assignments and wrapper commands.
+    """Peel leading reserved words (:data:`KEYWORDS`), ``NAME=value`` assignments and wrapper commands.
 
     ``HUSKY=0 env FOO=1 git push`` -> ``({"HUSKY": "0", "FOO": "1"}, ["git", "push"])``.
     """
@@ -126,6 +132,9 @@ def split_prefix(toks: List[str]) -> Tuple[dict, List[str]]:
     rest = list(toks)
     while rest:
         t = rest[0]
+        if t in KEYWORDS:
+            rest.pop(0)
+            continue
         if _ASSIGN.match(t):
             k, _, v = t.partition("=")
             env[k] = v

@@ -7,7 +7,7 @@ the tree scan (and an external scanner such as gitleaks flags the repository his
 goes for the detector's own regex source: a pattern written so that its source text matches
 itself turns the rule file into a finding.
 
-**Rule.** Build matching samples at runtime (`"AKIA" + "Q" * 16`, `"ou_" + HEX32`); in docs use
+**Rule.** Build matching samples at runtime (`"AKIA" + "Q" * 16`, `"gh" + "p_" + "a1" * 18`); in docs use
 placeholder shapes the rules exempt (`example.com`, `sk-test-…`, `192.0.2.x`, `/Users/you`).
 Write each rule so its own source does not match (split literals with a group).
 

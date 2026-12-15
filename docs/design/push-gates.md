@@ -63,9 +63,12 @@ the first hunk — an added line `+++ x` is content.
 **Rules**:
 - built-in shapes (`rules.py`): secrets (key blocks, cloud / VCS / model-vendor / chat tokens,
   JWTs, webhook URLs, credential assignments, credentials in URLs), private IPv4 / ULA IPv6 /
-  tailnet host names, personal email addresses, chat-tool id shapes, home-directory paths.
+  tailnet host names, personal email addresses, home-directory paths.
   Placeholders are exempt by shape (`example.com`, `*.test`, `sk-test-…`, documentation IP ranges
-  `192.0.2.0/24` etc., `/Users/you`) — see the module docstring;
+  `192.0.2.0/24` etc., `/Users/you`) — see the module docstring. **No vendor-specific id or
+  domain shapes** (chat-tool user / group / document ids, tenant domains): a public rule naming a
+  vendor tells everyone which tools the deployment uses. Those shapes go into the private
+  denylist as `re:` entries (lock: `test_builtin_rules_are_vendor_neutral`);
 - the **private denylist** (`denylist.py`): plain terms (case-insensitive, letters/digits may not
   touch them; `_ - / .` are boundaries), `cs:` case-sensitive terms, `re:` regexes. The file lives
   outside the repo (`HARNESS_LEAK_DENYLIST`, default `$HARNESS_PRIVATE_DIR/leak-denylist.txt`);
@@ -100,7 +103,8 @@ Known limits (by design, documented):
   pass (a non-ASCII denylist term in UTF-16 is not found). Keep such files out, or review them;
 - the hooks trust the checkout's `.venv` and the `git` on `PATH` (with no `.venv`, `python3` from
   `PATH`): whoever can rewrite those can bypass any local hook. CI is the backstop;
-- the CI gitleaks action is pinned by major tag (`@v2`), not by commit SHA;
+- the CI gitleaks action is pinned by commit SHA (the `v2` release), so a moved tag cannot change
+  what CI runs; updating it is a deliberate edit of `.github/workflows/ci.yml`;
 - the bash gate refuses `HARNESS_LEAK_DENYLIST=…` on a commit / push command line, but a value
   exported earlier in the shell (or in a profile) is honoured: that is where the real value lives;
 - `user.name` / `user.email` set in the repository's own config also count as "own": the identity
@@ -122,6 +126,10 @@ the rewrite work. The table records the commit it was computed at; `--check TABL
 that commit and reports `stale-table` when the file differs — the table is reproducible, never
 hand-edited. Rules and table stay private (file names can be private); template:
 `examples/private/split-rules.example.json`.
+
+Known limit: a file whose content is not read (over the blob size limit, unreadable) is counted
+with the hits of its *path* only, so its row can show `0` hits without having been scanned.
+Treat large files in a "public" category as unreviewed until someone reads them.
 
 ## 4. Receipt-scoped tests and starvation
 
