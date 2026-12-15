@@ -64,6 +64,11 @@ blocking, stricter `__version__` parsing for release tags).
   `harness.gates.stopgate` + Stop hook `require_foreground_wait.py` (a headless session cannot end
   its turn while its background tasks run). New registered key `CLAUDE_CODE_ENTRYPOINT` (set by
   Claude Code; configuration names may now be `HARNESS_*` or a listed foreign name).
+- **Push gates**: push holds (`python -m harness hold …`; the pre-push gate refuses a push that
+  carries a held commit), `python -m harness push` (full suite before git connects, then push;
+  failures classified as remote hang-up / ref race / other), `python -m harness branch-check`
+  (`HARNESS_PROTECTED_BRANCHES`), and reaping of test worktrees a killed pre-push left behind
+  (the throwaway worktree is now `<tmp>/prepush-<pid>-…/tree`).
 - **Split classifier**: `python -m harness split-classify` (first-match rules, leak-hit counts,
   reproducible table).
 - **Dev contract**: `AGENTS.md`, `REVIEW_GUIDE.md`, `docs/` knowledge base, `devtools/setup-dev`,

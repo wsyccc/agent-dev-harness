@@ -9,6 +9,9 @@
     split-classify --repo DIR --rules F [--rev REV] [--out F | --check F]
                                       assign every tracked file of DIR to a category (see leakguard.classify)
     config [--example | --show]       the configuration registry (render .env.example / resolved values)
+    push [git push args]              run the full suite before git connects, then push (prepush/testfirst)
+    hold add|release|list|log …       push holds: "do not push this commit yet" (prepush/holds)
+    branch-check <repo> <branch>      may an automated push of <branch> run from this work tree?
 """
 from __future__ import annotations
 
@@ -24,7 +27,19 @@ from .gates import gatebypass, pipeverdict, shellsplit
 from .pods import scheduler
 
 
+#: Commands with their own argument parsing (``push`` passes everything through to ``git push``).
+DELEGATED = {
+    "push": "harness.prepush.testfirst",
+    "hold": "harness.prepush.holdcli",
+    "branch-check": "harness.prepush.branchcheck",
+}
+
+
 def main(argv=None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] in DELEGATED:
+        import importlib  # noqa: PLC0415
+        return int(importlib.import_module(DELEGATED[args[0]]).main(args[1:]) or 0)
     ap = argparse.ArgumentParser(prog="harness")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("card")

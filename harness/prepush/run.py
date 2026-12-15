@@ -3,12 +3,15 @@
 0. **Leak gate first** (:func:`harness.leakguard.hook.gate_push`): nothing is tested — let alone
    pushed — while the pushed content contains a secret or a private term.
    **Release tags** (``refs/tags/…``) are checked by :mod:`harness.prepush.release`.
+   **Push holds** (:mod:`harness.prepush.holds`): a commit someone marked "do not push yet" does not
+   leave with somebody else's push.
 1. Parse the refs (a line that does not parse blocks); deletions push no content and need no tests.
    Release tags are checked against the push URL git hands the hook, not the fetch URL.
 2. Serialize with other pushes on this machine (one flock; waiting prints who/how long;
    ``HARNESS_PREPUSH_LOCK_TIMEOUT_S``).
 3. Test **the tree being pushed** — if it is not the clean HEAD, check it out into a throwaway
-   ``git worktree`` first. Testing the working copy instead of the pushed commit is how
+   ``git worktree`` first (``<tmp>/prepush-<pid>-…/tree``; a killed hook's leftovers are reaped by
+   :mod:`harness.prepush.probetree` on the next push). Testing the working copy instead of the pushed commit is how
    "it passed locally" ships a broken commit.
 4. Choose the scope via :mod:`harness.prepush.receipt`, run (without the repository-locating
    ``GIT_*`` variables git exported to the hook: :func:`test_env`), record the receipt (red too).
@@ -38,6 +41,7 @@ from ..core import config as C
 from ..core import flockwait
 from ..leakguard import gitscan as leakscan
 from ..leakguard import hook as leakhook
+from . import holdcli, probetree
 from . import receipt as R
 from . import release, starvation
 
@@ -140,7 +144,7 @@ def test_one(repo: str, sha: str, cfg: dict, ledger: str) -> int:
     dirty = bool(git("status", "--porcelain", "--untracked-files=no", cwd=repo).stdout.strip())
     workdir, tmp = repo, None
     if head != sha or dirty:
-        tmp = tempfile.mkdtemp(prefix="prepush-")
+        tmp = tempfile.mkdtemp(prefix=probetree.tmp_prefix(os.getpid()))
         wt = os.path.join(tmp, "tree")
         if git("worktree", "add", "--detach", wt, sha, cwd=repo).returncode != 0:
             sys.stderr.write("pre-push: cannot check out %s for testing -> blocked\n" % sha[:10])
@@ -195,10 +199,33 @@ def main(argv=None) -> int:
             if bad:
                 sys.stderr.write("pre-push: release tag %s refused:\n  - %s\n" % (remote_ref, "\n  - ".join(bad)))
                 return 1
+    if holdcli.gate(repo, refs, remote) != 0:
+        return 1
     shas = list(dict.fromkeys(_commit_of(repo, s) for s in shas))
+
+    def run_all(ledger: str) -> int:
+        for sha in shas:
+            rc = test_one(repo, sha, load_config(repo, sha), ledger)
+            if rc != 0:
+                return rc
+        return 0
+    return with_test_lock(repo, run_all)
+
+
+def common_dir(repo: str) -> str:
     common = git("rev-parse", "--git-common-dir", cwd=repo).stdout.strip()
-    common = common if os.path.isabs(common) else os.path.join(repo, common)
-    ledger = os.path.join(common, "harness-receipts.jsonl")
+    return common if os.path.isabs(common) else os.path.join(repo, common)
+
+
+def ledger_path(repo: str) -> str:
+    return os.path.join(common_dir(repo), "harness-receipts.jsonl")
+
+
+def with_test_lock(repo: str, fn) -> int:
+    """Run ``fn(ledger_path)`` holding this repository's test lock (one test run per repository at a
+    time; waiting prints progress; ``HARNESS_PREPUSH_LOCK_TIMEOUT_S``). Stale test worktrees of
+    killed runs are reaped first (never blocking)."""
+    common = common_dir(repo)
     fd = os.open(os.path.join(common, "harness-prepush.lock"), os.O_RDWR | os.O_CREAT, 0o644)
     last = [0.0]
 
@@ -209,11 +236,8 @@ def main(argv=None) -> int:
 
     try:
         flockwait.acquire(fd, timeout=C.load().int("HARNESS_PREPUSH_LOCK_TIMEOUT_S"), on_wait=on_wait)
-        for sha in shas:
-            rc = test_one(repo, sha, load_config(repo, sha), ledger)
-            if rc != 0:
-                return rc
-        return 0
+        probetree.reap(repo, log=lambda line: sys.stderr.write(line + "\n"))
+        return fn(os.path.join(common, "harness-receipts.jsonl"))
     finally:
         os.close(fd)
 

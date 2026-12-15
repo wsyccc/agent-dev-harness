@@ -66,6 +66,10 @@ KEYS: Tuple[Key, ...] = (
     Key("HARNESS_PREPUSH_LOCK_TIMEOUT_S", "1800",
         "Seconds a push waits for another push's test run on the same machine before giving up.",
         "1800", kind="int"),
+    Key("HARNESS_PROTECTED_BRANCHES", "main master",
+        "Space-separated branch names an automated push must never push from a work tree that is "
+        "checked out on them (`python -m harness branch-check`).",
+        "main master release"),
     Key("HARNESS_STATE_LOCK_TIMEOUT_S", "60",
         "Seconds a state-file writer waits for the file lock before failing with the holder's pid.",
         "60", kind="float"),

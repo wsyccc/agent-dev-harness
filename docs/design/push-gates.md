@@ -14,8 +14,10 @@
 3. **leak gate** on the pushed content (`leakguard.hook.gate_push`) — nothing is tested while the
    push would leak;
 4. **release tags**: every pushed `refs/tags/*` must pass `prepush/release.py`;
-5. tests on the exact pushed commit (throwaway worktree if HEAD differs or is dirty), scope from
-   receipts (`prepush/receipt.py`), serialised per machine (`HARNESS_PREPUSH_LOCK_TIMEOUT_S`).
+5. **push holds** (§6): no held commit leaves with this push;
+6. tests on the exact pushed commit (throwaway worktree `<tmp>/prepush-<pid>-…/tree` if HEAD
+   differs or is dirty), scope from receipts (`prepush/receipt.py`), serialised per repository
+   (`HARNESS_PREPUSH_LOCK_TIMEOUT_S`); worktrees left by a killed run are reaped first (§9).
    The test commands and release keys come from `.harness/prepush.json` **as committed in the
    pushed commit** — an uncommitted edit cannot change what a push runs. The test run gets the
    environment without the repository-locating `GIT_*` variables git exported to the hook
@@ -142,6 +144,46 @@ A pushed tag must be `vX.Y.Z`; at the tagged commit the version file must hold e
 `__version__ = "X.Y.Z"` line and `CHANGELOG.md` must have `## X.Y.Z`; the commit must already be on
 `main` at the **push URL** git hands the hook (`git ls-remote`; unknown locally = fetch first). Keys in `.harness/prepush.json`: `version_file`,
 `changelog`, `release_branch`. `cheap_globs` there are path globs (`core/pathglob`).
+
+## 6. Push holds (`prepush/holds.py`, `prepush/holdcli.py`)
+
+"Do not push this commit yet" as a ledger, not a promise: on a shared branch `git push` sends the
+branch, so another agent's push carries your held commit. `python -m harness hold add <rev>
+--reason "…"` / `release` / `list` / `log`; the ledger is `<git-common-dir>/harness-push-holds.jsonl`
+(outside the work tree, shared by every linked worktree, append-only, last record per sha wins).
+The pre-push gate blocks when a held commit is in the range a ref sends *anew* (`remote..local`; a
+remote side that already has it sends nothing new), names who held it and why, and offers the two
+ways out: release with a reason (recorded under your name) or push up to the newest commit that
+contains no hold (all holds checked together). Fails closed: an unreadable ledger line or an
+undecidable ancestry blocks. A hold on a commit that no longer exists is reported stale.
+
+## 7. Test-first push (`prepush/testfirst.py`, `prepush/pushfailure.py`)
+
+`git push` connects first and runs the hook second; a full suite longer than the remote's idle
+timeout gets the connection closed under it (green tests, rc 141, nothing pushed).
+`python -m harness push [git push args]` runs the full suite **before** connecting when the
+receipts say the hook would (same lock, same `run.test_one`, receipt recorded), then pushes; the
+hook still runs everything it always runs, now only needing the guard suite. Before the run it
+reads the remote branch tip: a remote that moved past the pushed commit dooms the push, so it says
+so without testing. Failures are classified (`pushfailure.classify`): `ref-race` (checked first —
+the remote answered), `remote-closed` (retried once; the receipt makes it quick), `other`; git's
+rejection lines are replayed. The advice for a race is *merge*, not rebase (a new sha voids the
+receipt). `--help` anywhere never connects.
+
+## 8. Branch check (`prepush/branchcheck.py`)
+
+Before an automated push of branch `B` from a work tree, `HEAD` must be `B` (kinds `ok`,
+`protected` — `HARNESS_PROTECTED_BRANCHES`, `detached`, `other`, `unknown`; only `ok` may push).
+"Has the work landed?" is a separate fact about the remote and must not depend on where the work
+tree is checked out — ask the branch check only on the path that really pushes.
+`python -m harness branch-check <repo> <branch>`.
+
+## 9. Reaping killed test worktrees (`prepush/probetree.py`)
+
+`SIGKILL` skips the `finally` that removes the throwaway test worktree, and `git worktree prune`
+does not clean entries whose directory still exists. Before each test run the gate removes a
+worktree only when its parent is named `prepush-<pid>-…`, that pid is certainly dead, it is older
+than 10 minutes and it is registered in this repository. Never blocks a push.
 
 ## Pitfalls
 
