@@ -178,6 +178,8 @@ def test_not_swallowed(cmd):
     "env -uHUSKY git push --no-verify",
     "caffeinate -dimst 3600 git push --no-verify",
     "env --split-string='git push --no-verify'",
+    "ionice -t git push --no-verify",                        # -t is a flag, not an option value
+    "ionice -c3 -t git push --no-verify",
 ])
 def test_bypass_behind_reserved_words_and_bundled_shell_flags(cmd):
     assert gatebypass.hits(cmd)

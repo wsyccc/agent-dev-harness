@@ -69,7 +69,8 @@ def verdict(dirname: str, *, pid_status: str, age_s: Optional[float], registered
 
 
 def registered_trees(repo: str) -> Optional[List[str]]:
-    p = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=repo, capture_output=True, text=True)
+    p = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=repo,
+                       capture_output=True, text=True, errors="replace")
     if p.returncode != 0:
         return None
     return [os.path.realpath(line[len("worktree "):]) for line in p.stdout.splitlines() if line.startswith("worktree ")]
@@ -96,7 +97,8 @@ def reap(repo: str, *, now: Optional[float] = None, pid_status: Callable[[int], 
                 age = None
             if verdict(name, pid_status=pid_status(pid), age_s=age, registered=True) != REAP:
                 continue
-            p = subprocess.run(["git", "worktree", "remove", "--force", wt], cwd=repo, capture_output=True, text=True)
+            p = subprocess.run(["git", "worktree", "remove", "--force", wt], cwd=repo,
+                               capture_output=True, text=True, errors="replace")
             if p.returncode != 0:
                 log("pre-push: could not remove stale test worktree %s: %s" % (wt, p.stderr.strip()[:200]))
                 continue
@@ -106,7 +108,8 @@ def reap(repo: str, *, now: Optional[float] = None, pid_status: Callable[[int], 
             if len(removed) >= MAX_PER_RUN:
                 break
         if removed:
-            subprocess.run(["git", "worktree", "prune"], cwd=repo, capture_output=True, text=True)
+            subprocess.run(["git", "worktree", "prune"], cwd=repo,
+                           capture_output=True, text=True, errors="replace")
     except Exception as e:  # noqa: BLE001 - reaping must never block a push
         log("pre-push: reaping stale test worktrees failed (%s: %s); continuing" % (type(e).__name__, e))
     return removed

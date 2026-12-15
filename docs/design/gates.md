@@ -44,7 +44,8 @@ instead of hiding the command, and the positional words after the command string
 (a false positive blocks). A word that cannot be lexed (an option value such as `"'"`) is skipped;
 only when no word lexes does the call fail open. A script that uses its positional parameters
 (`"$@"`, `$*`, `$0` … `$9`) is also judged with the following words substituted
-(`gatebypass.expand_positional`): `bash -c 'git push "$@"' _ --no-verify` is a push without hooks,
+(`gatebypass.expand_positional`; a quoted `"$*"` becomes one word, `$@` / `$*` otherwise one word per
+argument): `bash -c 'git push "$@"' _ --no-verify` is a push without hooks,
 `bash -c 'echo "$1"' _ -n` stays an `echo`.
 
 Wrappers that run the rest of the line (`shellsplit.WRAPPER_VALUE_OPTS`: `env` — also `env -S
@@ -147,7 +148,11 @@ complexity:
   gate cannot see background work and only warns;
 - **arguments reached indirectly in a `-c` script**: the positional words are substituted only where
   the script names them (`"$@"`, `$1`); a loop (`for a in "$@"`), `shift`, `${@:2}` or a copy into a
-  variable (`f=$1`) is not followed.
+  variable (`f=$1`) is not followed;
+- **wrapper options outside the table**: an option a wrapper takes a value for but that is not in
+  `shellsplit.WRAPPER_VALUE_OPTS` (e.g. `env -P dir`, `sudo -R dir`) and abbreviated long options
+  (`timeout --kill 5 …`, `env --split '…'`) are read as flags, so their value is taken for the
+  command.
 
 ## Pitfalls
 

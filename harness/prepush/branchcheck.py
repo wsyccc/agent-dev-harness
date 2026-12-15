@@ -79,7 +79,7 @@ def current_branch(repo: str, timeout: float = 30):
     """Current branch name, ``""`` when detached, ``None`` when git cannot tell."""
     try:
         p = subprocess.run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], cwd=repo,
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if p.returncode == 0:

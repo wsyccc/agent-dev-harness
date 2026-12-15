@@ -60,7 +60,7 @@ blocking, stricter `__version__` parsing for release tags).
   cannot hide the command; a script that uses `"$@"` / `$1` is judged with its arguments
   substituted), peel the common wrappers with their option values (`timeout 600 …`, `gtimeout`,
   `nice -n 5 …`, `sudo -iu …`, `doas`, `xargs …`, `env -S …`), read both forms of
-  `GIT_CONFIG_PARAMETERS`,
+  `GIT_CONFIG_PARAMETERS` (an allowed hooks path matches with or without a trailing `/`),
   and judge `python -m harness push …` (any spelling, also `-Bm`) like `git push …`.
 - **Leak gate**: one more single-vendor URL shape (a push-notification service) moved from the
   built-in webhook rule to the private denylist; Slack / Discord webhook shapes stay built in.

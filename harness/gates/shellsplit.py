@@ -36,7 +36,7 @@ WRAPPER_VALUE_OPTS = {
     "gtimeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
     "doas": frozenset({"-u", "-C"}),
     "stdbuf": frozenset({"-i", "--input", "-o", "--output", "-e", "--error"}),
-    "ionice": frozenset({"-c", "--class", "-n", "--classdata", "-t"}),
+    "ionice": frozenset({"-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"}),
     "caffeinate": frozenset({"-t", "-w"}),
     "xargs": frozenset({"-I", "-L", "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars", "-d",
                         "--delimiter", "-E", "-a", "--arg-file"}),

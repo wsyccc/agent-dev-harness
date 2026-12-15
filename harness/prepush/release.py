@@ -87,7 +87,7 @@ def _show(repo: str, sha: str, path: str) -> Optional[str]:
 def _on_remote_branch(repo: str, remote: str, branch: str, sha: str,
                       run: Callable = subprocess.run) -> Optional[bool]:
     p = run(["git", "ls-remote", remote or "origin", "refs/heads/%s" % branch], cwd=repo,
-            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
     if p.returncode != 0 or not p.stdout.split():
         return None
     tip = p.stdout.split()[0]
@@ -102,7 +102,7 @@ def check_tag(repo: str, tag_ref: str, sha: str, *, remote: str, cfg: dict) -> L
     c.update({k: cfg[k] for k in DEFAULTS if k in cfg})
     tag = tag_ref[len("refs/tags/"):] if tag_ref.startswith("refs/tags/") else tag_ref
     commit = subprocess.run(_gitcmd("rev-parse", sha + "^{commit}"), cwd=repo, capture_output=True,
-                            text=True, env=_env()).stdout.strip()
+                            text=True, errors="replace", env=_env()).stdout.strip()
     if not commit:
         return ["cannot resolve %s to a commit" % tag]
     return problems(tag, version_source=_show(repo, commit, c["version_file"]),
