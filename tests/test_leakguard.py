@@ -576,3 +576,18 @@ def test_ci_without_identity_needs_the_published_identity_allowlisted(leakrepo):
     (leakrepo / ".harness" / "leakscan.json").write_text(json.dumps({"allow": [pub]}))
     tip2 = _commit_all(leakrepo, "allowlist it", env=env)
     assert G.scan_push(str(leakrepo), _push_refs(leakrepo, tip2), s) == []
+
+
+def test_overlapping_matches_are_masked_as_one_span():
+    s = Scanner(D.parse("acme\nre:me-secret"), builtin=False)
+    out = s.redact("dir/acme-secret.txt")
+    assert "acme" not in out and "secret" not in out and out.startswith("dir/<") and out.endswith(">.txt")
+
+
+def test_submodule_paths_are_scanned(leakrepo, tmp_path):
+    (leakrepo / "a.txt").write_text("a\n")
+    sha = _commit_all(leakrepo, "base")
+    git(leakrepo, "update-index", "--add", "--cacheinfo", "160000,%s,vendor/acme-lib" % sha)
+    git(leakrepo, "commit", "-qm", "submodule")
+    tip = git(leakrepo, "rev-parse", "HEAD").stdout.strip()
+    assert any(f.where.startswith("path ") for f in G.scan_tree(str(leakrepo), tip, _scanner(leakrepo)))

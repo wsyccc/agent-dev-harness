@@ -241,7 +241,8 @@ def scan_commit(repo: str, sha: str, scanner: Scanner, *, exempt_identity: Froze
 
 def iter_blobs(repo: str, rev: str) -> Iterator[Tuple[str, Optional[str]]]:
     """``(path, text)`` for every blob in ``rev``'s tree (binary blobs decoded leniently, never
-    skipped); ``text`` is None only for a blob larger than :data:`MAX_BLOB`."""
+    skipped); ``text`` is None only for a blob larger than :data:`MAX_BLOB`. Submodule entries
+    (gitlinks) are yielded with empty text: their path is published too."""
     listing = _git(repo, "ls-tree", "-r", "-z", "--full-tree", rev).split(b"\0")
     blobs: List[Tuple[str, str]] = []
     for ent in listing:
@@ -251,6 +252,8 @@ def iter_blobs(repo: str, rev: str) -> Iterator[Tuple[str, Optional[str]]]:
         parts = meta.split()
         if len(parts) == 3 and parts[1] == b"blob":
             blobs.append((_text(path), _text(parts[2])))
+        elif len(parts) == 3 and parts[1] == b"commit":
+            yield _text(path), ""
     if not blobs:
         return
     batch = _git(repo, "cat-file", "--batch", inp=("\n".join(s for _, s in blobs) + "\n").encode())

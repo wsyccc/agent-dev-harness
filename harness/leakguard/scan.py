@@ -72,11 +72,14 @@ class Scanner:
 
     def redact(self, text: str) -> str:
         """``text`` with every match replaced by its mask (for printing locations)."""
-        spans = sorted({m.span() for _, _, m in self._matches(text)})
+        merged: List[List[int]] = []
+        for a, b in sorted({m.span() for _, _, m in self._matches(text)}):
+            if merged and a < merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], b)     # overlapping matches mask as one span
+            else:
+                merged.append([a, b])
         out, pos = [], 0
-        for a, b in spans:
-            if a < pos:
-                continue
+        for a, b in merged:
             out.append(text[pos:a])
             out.append("<%s>" % mask(text[a:b]))
             pos = b

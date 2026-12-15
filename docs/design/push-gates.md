@@ -24,8 +24,8 @@ git's `#` lines), `pre-push` (below), CI.
 **What a push scans** (`gitscan.scan_push`), per pushed ref:
 - the remote ref name (a work-branch name can leak too);
 - every annotated tag message along the tag chain (nested tags included);
-- the **full tree** of the pushed commit: every blob and every path — so content committed before
-  the gate existed is judged too;
+- the **full tree** of the pushed commit: every blob and every path (submodule paths included) —
+  so content committed before the gate existed is judged too;
 - every commit not reachable from what the remote reported for that ref (git's pre-push stdin;
   remote-tracking refs are *not* trusted — they are local and movable; a new ref is judged with its
   whole history): message, author and committer identity, the other commit headers, added /
@@ -74,7 +74,8 @@ itself scanned — writing a private term into it is a finding.
 
 **Output** names where, line, rule and a masked excerpt (`abc… (N chars)`); denylist hits name the
 denylist line, not the term. Locations are redacted the same way (a file named after a private
-term is printed masked), and denylist errors never quote an entry. Logs and CI output are public.
+term is printed masked; overlapping matches are masked as one span), and denylist errors never
+quote an entry. Logs and CI output are public.
 
 **Examples in public text** use obviously fictional or generic words (`acme`, `Swift`, `my-bot`,
 `example.com`): short names that are also everyday words are exactly what private denylists hold,
