@@ -55,7 +55,7 @@ _COMMIT_VALUE_LONG = frozenset({"--message", "--file", "--author", "--date", "--
 
 def _long_sweep(t: str) -> bool:
     name = t.split("=", 1)[0]
-    return len(name) > 3 and any(flag.startswith(name) for flag in ADD_SWEEP_LONG)
+    return len(name) >= 3 and any(flag.startswith(name) for flag in ADD_SWEEP_LONG)
 
 
 def stash_action(args: List[str]) -> str:
@@ -110,8 +110,8 @@ def commit_sweeps(args: List[str]) -> str:
         if t.startswith("--"):
             if t == "--all":
                 return t
-            if t in _COMMIT_VALUE_LONG:
-                i += 1                                     # its value is the next word
+            if "=" not in t and any(o.startswith(t) for o in _COMMIT_VALUE_LONG):
+                i += 1                                     # its value is the next word (also abbreviated)
             continue
         for k, ch in enumerate(t[1:], 1):
             if ch == "a":
@@ -131,12 +131,17 @@ def hits(cmd: str, *, _depth: int = 0) -> List[dict]:
         _, toks = shellsplit.split_prefix(shellsplit.strip_redirs(seg))
         if not toks:
             continue
-        inner = gatebypass.shell_c_command(toks)
-        if inner is None and toks[0] == "eval":
-            inner = " ".join(toks[1:])
-        if inner is not None:
+        inners = gatebypass.shell_c_commands(toks)
+        if not inners and toks[0] == "eval":
+            inners = [" ".join(toks[1:])]
+        if inners:
             if _depth < 3:
-                out.extend(hits(inner, _depth=_depth + 1))
+                for k, inner in enumerate(inners):
+                    try:
+                        out.extend(hits(inner, _depth=_depth + 1))
+                    except shellsplit.LexError:
+                        if k == 0:
+                            raise
             continue
         verb, _top, args = gatebypass.git_subcommand(toks)
         if verb == "stash":

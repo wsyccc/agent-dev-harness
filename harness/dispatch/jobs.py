@@ -48,6 +48,7 @@ MAX_REPAIRS = 2
 VERIFIED, NO_CHANGE, UNVERIFIED, CRASHED = "verified", "no_change", "unverified", "crashed"
 CANNOT_READ = "cannot read the worktree state"
 RC_TIMEOUT, RC_SPAWN_FAILED = 124, 127
+LOCK_TRIES = 20
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -391,11 +392,16 @@ def driver_running(d: str) -> bool:
 def cmd_run(cfg: C.Config, jid: str) -> int:
     d = job_dir(cfg, jid)
     lock = open(os.path.join(d, "driver.lock"), "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("a driver is already running for %s" % jid)
-        return 0
+    for attempt in range(LOCK_TRIES):                 # a `resume` probe holds the lock for an instant
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if attempt == LOCK_TRIES - 1:
+                lock.close()
+                print("a driver is already running for %s" % jid)
+                return 0
+            time.sleep(0.1)
     try:
         out = drive(cfg, jid)
         return 0 if out["result"] in (VERIFIED, NO_CHANGE) else 1

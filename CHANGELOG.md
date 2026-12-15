@@ -56,7 +56,8 @@ blocking, stricter `__version__` parsing for release tags).
 - **CI** pins the gitleaks action by SHA (the object id of its `v2` tag, commit `ff98106e`, v2.3.9).
 - **Gates** also see commands behind reserved words (`if …; then git push --no-verify`,
   `{ …; }`, `!`), `sh|bash|zsh` with bundled flags and value-taking options (`bash -lc '…'`,
-  `bash -o pipefail -c '…'`), and judge `python -m harness push …` like `git push …`.
+  `bash -o pipefail -c '…'`; every non-option word of a `-c` call is judged, so an unknown option
+  cannot hide the command), and judge `python -m harness push …` (any spelling) like `git push …`.
 - **Leak gate**: one more single-vendor URL shape (a push-notification service) moved from the
   built-in webhook rule to the private denylist; Slack / Discord webhook shapes stay built in.
 - **Fixes**: a built-in plugin name with surrounding spaces is constructed like the built-in
@@ -70,8 +71,9 @@ blocking, stricter `__version__` parsing for release tags).
   Claude Code; configuration names may now be `HARNESS_*` or a listed foreign name).
 - **Push gates**: push holds (`python -m harness hold …`; the pre-push gate refuses a push that
   carries a held commit — also after amend / rebase / cherry-pick, matched by patch id; a hold on a
-  vanished commit can be released by its sha), `python -m harness push` (holds checked, then the
-  full suite before git connects, then push; refuses `--no-verify`; failures classified as remote
+  vanished commit can be released by its sha; a range too large to judge blocks), `python -m harness
+  push` (holds checked, then the full suite before git connects, then push; refuses `--no-verify` and
+  a hook-disabling environment; failures classified as remote
   hang-up / ref race / other), `python -m harness branch-check`
   (`HARNESS_PROTECTED_BRANCHES`), and reaping of test worktrees a killed pre-push left behind
   (the throwaway worktree is now `<tmp>/prepush-<pid>-…/tree`).

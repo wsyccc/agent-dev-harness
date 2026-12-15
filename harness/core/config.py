@@ -145,8 +145,9 @@ KEYS: Tuple[Key, ...] = (
         "before the watchdog stops waiting and marks the job blocked.",
         "21600", kind="float"),
     Key("HARNESS_WATCH_MAX_LIMITED_S", "172800",
-        "Total seconds a dispatch job may wait on usage limits (without progress in between) before the "
-        "watchdog marks it blocked.",
+        "Total seconds a dispatch job may sleep on usage limits with no real work in between (a resumed "
+        "turn of 10 minutes or more, or a resume by hand, resets the count) before the watchdog marks "
+        "it blocked.",
         "172800", kind="float"),
     Key("HARNESS_MODEL_COOLDOWN_S", "1800",
         "Cooldown applied to a rate-limited engine in the model-call chain when it gives no "

@@ -183,6 +183,38 @@ def test_a_rewritten_held_commit_is_still_blocked(tmp_path, capsys):
     assert H.active_holds(H.parse_ledger(open(H.ledger_path(os.path.join(r, ".git"))).read())[0]) == {}
 
 
+def _amend_held_tip(tmp_path, *, legacy_record=False):
+    r = str(tmp_path / "r")
+    _c0, _c1, c2 = make_repo(r)
+    if legacy_record:                                 # written before holds carried a patch id
+        with open(H.ledger_path(os.path.join(r, ".git")), "a") as f:
+            f.write(json.dumps({"op": "hold", "sha": c2, "by": "x", "reason": "waiting for the owner"}) + "\n")
+    else:
+        assert HC.main(["--repo", r, "add", c2, "--reason", "waiting for the owner's review"]) == 0
+    g(r, "commit", "--amend", "-qm", "c2 reworded")
+    return r, g(r, "rev-parse", "HEAD")
+
+
+def test_patch_ids_do_not_depend_on_the_diff_configuration(tmp_path):
+    r, new = _amend_held_tip(tmp_path)
+    for k, v in (("diff.noprefix", "true"), ("diff.renames", "false"), ("diff.algorithm", "histogram"),
+                 ("diff.context", "7")):
+        g(r, "config", k, v)
+    assert HC.gate(r, "refs/heads/main %s refs/heads/main %s\n" % (new, ZERO), "origin") == 1
+
+
+def test_a_range_too_large_for_patch_ids_blocks(tmp_path, monkeypatch, capsys):
+    r, new = _amend_held_tip(tmp_path)
+    monkeypatch.setattr(HC, "PATCH_ID_MAX_COMMITS", 2)
+    assert HC.gate(r, "refs/heads/main %s refs/heads/main %s\n" % (new, ZERO), "origin") == 1
+    assert "cannot compute" in capsys.readouterr().err
+
+
+def test_a_hold_recorded_without_a_patch_id_still_catches_a_rewrite(tmp_path):
+    r, new = _amend_held_tip(tmp_path, legacy_record=True)
+    assert HC.gate(r, "refs/heads/main %s refs/heads/main %s\n" % (new, ZERO), "origin") == 1
+
+
 def test_decide_matches_by_patch_id_and_cannot_tell_blocks():
     holds = {"h": {"op": "hold", "sha": "h", "patch_id": "P"}}
     refs = [("refs/heads/main", "L", "refs/heads/main", ZERO)]
@@ -333,6 +365,16 @@ def test_test_first_push_refuses_hook_skipping_arguments(pushable, capsys):
     for bad in ("--no-verify", "--no-ver"):
         assert TF.push(r, [bad, "origin", "HEAD:refs/heads/main"]) == 2
     assert "refused" in capsys.readouterr().err
+    assert subprocess.run(["git", "rev-parse", "--verify", "-q", "main"], cwd=remote).returncode != 0
+
+
+def test_test_first_push_refuses_a_hook_disabling_environment(pushable, monkeypatch, capsys):
+    r, remote = pushable
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "/tmp/elsewhere")
+    assert TF.push(r, ["origin", "HEAD:refs/heads/main"]) == 2
+    assert "GIT_CONFIG_KEY_0=core.hooksPath" in capsys.readouterr().err
     assert subprocess.run(["git", "rev-parse", "--verify", "-q", "main"], cwd=remote).returncode != 0
 
 

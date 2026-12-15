@@ -119,6 +119,10 @@ def test_repo_read_gate_requires_area_doc_for_code(tmp_path):
     ("cat <<EOF\nx\nEOF", 0),
     ("git stash", 2),
     ("git add -A && git commit -m x", 2),
+    ("zsh --emulate sh -c 'HARNESS_LEAK_DENYLIST=/dev/null git push origin HEAD:main'", 2),
+    ("HARNESS_LEAK_DENYLIST=/dev/null python3 -mharness push origin HEAD:main", 2),
+    ("python3 -m harness push origin HEAD:main | tail -3", 2),
+    (".venv/bin/python -m harness push origin HEAD:main", 0),
     ("git add harness/x.py && git commit -F msg.txt", 0),
 ])
 def test_repo_bash_gate(cmd, rc):

@@ -37,12 +37,17 @@ disabling it.
 
 Reserved words that open a command (`if`, `then`, `do`, `while`, `!`, `{` …) are peeled before
 judging (`shellsplit.KEYWORDS`), and `sh|bash|zsh` with bundled flags (`-lc`, `-ec`) is a `-c` call
-(`gatebypass.shell_c_command`); options that take a value (`-o pipefail`, `-O extglob`, `--rcfile
-F`, also `-eo pipefail`) consume it, so the command string is the first word that is neither.
+(`gatebypass.shell_c_commands`). Every word that is neither an option nor the value of an option
+known to take one (`-o pipefail`, `-O extglob`, `--rcfile F`, also `-eo pipefail`) is judged as a
+command: an option the gate does not know (`zsh --emulate sh -c '…'`) costs one harmless extra word
+instead of hiding the command, and the positional words after the command string are judged too
+(a false positive blocks; it never lets a bypass through).
 
 `python -m harness push …` passes its arguments to `git push`, so it is judged like `git push …`
-(`gatebypass.harness_push_args`: `--no-verify`, hook-disabling env, hooks-path redirection); the
-command itself also refuses `--no-verify` (`push-gates.md` §7).
+(`gatebypass.harness_push_args`, also `-mharness`, `-m harness.__main__`, interpreter options before
+`-m`: `--no-verify`, hook-disabling env, hooks-path redirection), and its exit code may not be piped
+away (`pipeverdict`: `rc_only`). The command itself also refuses `--no-verify` and an environment
+that disables hooks (`push-gates.md` §7).
 
 Lexing failure -> allow with a trace (a gate that deadlocks innocent commits is worse); a positive
 verdict always blocks; there is no escape hatch.

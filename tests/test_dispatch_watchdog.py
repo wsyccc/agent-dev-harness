@@ -265,6 +265,29 @@ def test_a_usage_limit_that_never_lifts_ends_in_blocked():
     assert io.t - T0 >= timedelta(seconds=86400)
 
 
+def test_a_job_that_works_between_usage_limits_is_not_blocked():
+    """Each resumed turn works for hours and then hits the limit again: that is progress."""
+    n = iter(range(10 ** 6))
+
+    def work_then_limit(io):
+        io.t += timedelta(hours=4)
+        k = next(n)
+        if k == 20:
+            return finish(io)
+        return S.SessionState(S.LIMITED, resets_at=io.t + timedelta(hours=5), uuid="w%d" % k)
+    io = FakeIO(S.SessionState(S.LIMITED, resets_at=T0 + timedelta(hours=5), uuid="l"), turns=[work_then_limit] * 100)
+    why, dog = run_bounded(io)
+    assert why == "done: all good" and io.t - T0 > timedelta(hours=150)     # >> max_limited_s (24 h)
+
+
+def test_flickering_occupancy_does_not_unbound_the_no_transcript_wait():
+    io = FakeIO(S.SessionState(S.EMPTY), path=None)
+    flip = iter(range(10 ** 7))
+    io.occupancy = lambda c: FREE if next(flip) % 2 else B.Occupancy(B.UNKNOWN, (), ("ps flaked",))
+    why, _ = run_bounded(io)
+    assert "no session transcript" in why
+
+
 def test_busy_for_too_long_ends_in_blocked():
     io = FakeIO(S.SessionState(S.ENDED, uuid="a"), occ=B.Occupancy(B.BUSY, (7,), ("pid 7",)))
     why, _ = run_bounded(io)

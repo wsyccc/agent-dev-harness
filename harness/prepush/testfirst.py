@@ -21,7 +21,8 @@ about to send: a held commit refuses the push anyway, so finding out after a ful
 A forced push skips step 2 (the remote being ahead is then intended).
 
 This adds no way to skip anything: arguments that would skip the hook (``--no-verify`` and its
-prefixes) are refused, and the hook still decides and runs everything it always runs. The bash
+prefixes) and an environment that disables or redirects hooks (``gatebypass.env_bypasses``:
+``HUSKY=0``, ``GIT_CONFIG_*`` setting ``core.hooksPath`` …, inline or exported) are refused, and the hook still decides and runs everything it always runs. The bash
 gate judges ``python -m harness push …`` like ``git push …`` (``gates/gatebypass.py``).
 """
 from __future__ import annotations
@@ -31,6 +32,7 @@ import subprocess
 import sys
 from typing import List
 
+from ..core import config as C
 from ..gates import gatebypass
 from . import holdcli as HC
 from . import pushfailure as F
@@ -72,6 +74,11 @@ def push(repo: str, args: List[str]) -> int:
     if skip:
         sys.stderr.write("push: %s would skip the pre-push hook; refused (fix what the hook reports "
                          "instead)\n" % " ".join(skip))
+        return 2
+    env_bad = gatebypass.env_bypasses(C.child_env())
+    if env_bad:
+        sys.stderr.write("push: the environment disables or redirects git hooks (%s); refused - unset it "
+                         "and push again\n" % ", ".join(env_bad))
         return 2
     rev = F.source_rev(args)
     remote, _ = F.split_push_args(args)

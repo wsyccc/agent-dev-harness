@@ -19,7 +19,9 @@ no transcript / empty one  poll; blocked after ``no_transcript_max_s`` (the firs
 a kick is queued           resume now (a repair round, a person's "resume")
 LIMITED                    sleep until the reset (+buffer; ``core.ratelimit.next_wait_s``,  6 h per wait,
                            backoff when the announced reset already passed), resume;    ``max_limited_s``
-                           blocked once the waits add up to ``max_limited_s``           in total
+                           blocked once the time slept on limits adds up to             in total
+                           ``max_limited_s`` with no real work in between (a resumed
+                           turn of ``worked_turn_s`` or more, or a hand resume, resets)
 TRANSIENT                  short backoff ladder, resume
 AUTH / FATAL               blocked (waiting cannot fix it / resuming makes it worse)
 ENDED, idle                nudge (resume with a "finish or block" prompt); quickly when
@@ -68,6 +70,7 @@ class Limits:
     max_busy_s: float = 21600           # another process runs the session/worktree this long -> blocked
     no_transcript_max_s: float = 1800   # no transcript (or an empty one) this long -> blocked
     max_limited_s: float = 172800       # usage-limit waits adding up to this -> blocked
+    worked_turn_s: float = 600          # a resumed turn this long did real work (resets max_limited_s)
     transient_wait_s: Tuple[int, ...] = (120, 300, 900, 1800)
     no_progress_max: int = 3
     max_rounds: int = 30
@@ -82,7 +85,7 @@ class Counters:
     unknown_since: Optional[float] = None
     busy_since: Optional[float] = None        # monotonic: first tick of the current BUSY stretch
     quiet_since: Optional[float] = None       # monotonic: first tick without a (non-empty) transcript
-    limited_wait_s: float = 0.0               # usage-limit waits since the last real progress
+    limited_wait_s: float = 0.0               # time slept on usage limits since the last real work
     own_last_uuid: str = ""
     own_ended_at: Optional[float] = None      # wall time the watchdog's last turn ended
 
@@ -186,7 +189,9 @@ class Watchdog:
         self.c.unknown_since = _since(self.c.unknown_since, occ.state == B.UNKNOWN, mono)
         self.c.busy_since = _since(self.c.busy_since, occ.state == B.BUSY, mono)
         st, path = self.io.state()
-        self.c.quiet_since = _since(self.c.quiet_since, occ.state == B.FREE and (path is None or st.state == S.EMPTY), mono)
+        # not FREE-only: a FREE/UNKNOWN flicker must not restart this clock (nor the unknown one this)
+        self.c.quiet_since = _since(self.c.quiet_since, occ.state != B.BUSY and (path is None or st.state == S.EMPTY),
+                                    mono)
         idle = self.io.idle_s(path) if path else 0.0
         a = decide(marker=mk, occ=occ, have_transcript=path is not None, st=st, idle_s=idle, kick=self.kick,
                    c=self.c, now=self.io.now(), mono=mono, lim=self.lim)
@@ -202,11 +207,14 @@ class Watchdog:
                 self.c.backoff_n = a.backoff_n
             if a.transient_n is not None:
                 self.c.transient_n = a.transient_n
-            if not a.counts:
-                self.c.limited_wait_s += max(0.0, (a.until - self.io.now()).total_seconds())
             self.io.log("wait", reason=a.reason, until=a.until.isoformat(timespec="seconds"), detail=st.detail[:200])
+            t0 = self.io.now()
             how = self.sleep_until(a.until, st.uuid)
+            if not a.counts:                            # only the time really slept on a usage limit
+                self.c.limited_wait_s += max(0.0, (self.io.now() - t0).total_seconds())
             if how != "ok":
+                if how == "progress":
+                    self.c.limited_wait_s = 0.0         # someone resumed it and it moved
                 self.io.log("wait_interrupted", by=how)
                 return None
         if a.kind == RESUME:
@@ -239,8 +247,11 @@ class Watchdog:
             return None
         self.c.rounds += 1 if count else 0
         self.io.log("resume", reason=reason, round=self.c.rounds)
+        started = self.io.wall()
         rc = self.io.run_turn(self.resume_prompt + "\n\n(watchdog: %s)" % reason)
         self.c.own_ended_at = self.io.wall()
+        if self.c.own_ended_at - started >= self.lim.worked_turn_s:
+            self.c.limited_wait_s = 0.0                 # the turn did real work before any new limit
         after, _ = self.io.state()
         if after.state == S.EMPTY or after.uuid == before_uuid:
             self.c.no_progress += 1

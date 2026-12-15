@@ -71,7 +71,8 @@ hand; `HARNESS_WATCH_MAX_ROUNDS` and three no-progress resumes in a row end in `
 of waiting is bounded in time and ends in `blocked` (which is what reaches a person): another
 process running the session (`HARNESS_WATCH_MAX_BUSY_S`), no transcript or an empty one
 (`HARNESS_WATCH_NO_TRANSCRIPT_S` — also what a wrong `HARNESS_CLAUDE_CONFIG_DIR` looks like), usage
-limits that keep coming back without progress in between (`HARNESS_WATCH_MAX_LIMITED_S` in total).
+limits that keep coming back with no real work in between (`HARNESS_WATCH_MAX_LIMITED_S` of time
+actually slept; a resumed turn of ten minutes or more, or a resume by hand, resets the count).
 Notification is a seam: `HARNESS_DISPATCH_NOTIFY_CMD` gets the outcome file.
 
 ## Planned here

@@ -33,7 +33,7 @@ import os
 from typing import List, Tuple
 
 from . import shellsplit
-from .gatebypass import git_subcommand
+from .gatebypass import git_subcommand, harness_push_args
 
 #: Wrapper scripts whose exit code is their only verdict (a deployment's own push wrapper, say).
 #: Empty here; a deployment that has such wrappers extends this set.
@@ -77,6 +77,8 @@ def _head_of(toks: List[str]) -> Tuple[str, str]:
         return name, "rc_only"
     if name in TAIL_VERDICT_NAMES:
         return name, "tail_verdict"
+    if harness_push_args(toks) is not None:
+        return "python -m harness push", "rc_only"     # a push: its rc is the verdict
     if name in _PY:
         for i, t in enumerate(args):
             if t == "-m" and i + 1 < len(args) and args[i + 1] == "pytest":

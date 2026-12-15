@@ -211,14 +211,19 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
                     k, _, v = t.partition("=")
                     exported[k] = v
             continue
-        inner = shell_c_command(toks)
-        if inner is None and toks[0] == "eval":
-            inner = " ".join(toks[1:])
-        if inner is not None:
+        inners = shell_c_commands(toks)
+        if not inners and toks[0] == "eval":
+            inners = [" ".join(toks[1:])]
+        if inners:
             if depth < 3:
                 scoped = dict(exported)
                 scoped.update(env)
-                out.extend(_hits(inner, table, allowed_hooks_paths, scoped, depth + 1))
+                for k, inner in enumerate(inners):
+                    try:
+                        out.extend(_hits(inner, table, allowed_hooks_paths, dict(scoped), depth + 1))
+                    except shellsplit.LexError:
+                        if k == 0:
+                            raise                  # the command string itself: callers fail open
             continue
         verb, top, args = git_subcommand(toks)
         if not verb:
@@ -262,17 +267,19 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
 _SHELL_VALUE_LONG = ("--rcfile", "--init-file")
 
 
-def shell_c_command(toks: List[str]) -> Optional[str]:
-    """The command string of ``sh|bash|zsh … -c '<cmd>'``, also with bundled flags (``-lc``,
-    ``-ec``) and options before or after ``-c``; ``None`` when ``toks`` is not such a call.
+def shell_c_commands(toks: List[str]) -> List[str]:
+    """The words to judge as command strings of ``sh|bash|zsh … -c …``; ``[]`` when ``toks`` is not
+    a shell with a ``c`` flag (alone or bundled: ``-c``, ``-lc``, ``-ec``).
 
-    Options that take a value (``-o``/``+o``/``-O``/``+O`` — also inside a bundle such as ``-eo`` —
-    and ``--rcfile``/``--init-file``) consume the next word, so ``bash -o pipefail -c '…'`` still
-    finds the command string: the first word that is neither an option nor an option's value."""
+    Every word that is not an option, and not the value of an option *known* to take one
+    (``-o``/``+o``/``-O``/``+O`` — also inside a bundle such as ``-eo`` — ``--rcfile``,
+    ``--init-file``), is judged: an option this list does not know (``zsh --emulate sh -c '…'``)
+    then costs one harmless extra word (``sh``) instead of hiding the command. The positional
+    arguments after the command string (``$0``, ``$1`` …) are judged too — a false positive there
+    blocks, it never lets a bypass through."""
     if not toks or os.path.basename(toks[0]) not in _SHELLS:
-        return None
-    seen_c = False
-    pending = 0                                        # words still owed to value-taking options
+        return []
+    has_c, words, pending = False, [], 0
     for t in toks[1:]:
         if pending:
             pending -= 1
@@ -285,29 +292,63 @@ def shell_c_command(toks: List[str]) -> Optional[str]:
             continue
         if len(t) > 1 and t[0] in "-+":
             letters = t[1:]
-            seen_c = seen_c or (t[0] == "-" and "c" in letters)
+            has_c = has_c or (t[0] == "-" and "c" in letters)
             pending = sum(1 for ch in letters if ch in "oO")
             continue
-        return t if seen_c else None
-    return None
+        words.append(t)
+    return words if has_c else []
 
 
-_HARNESS_PUSH_MODULES = (("harness", "push"), ("harness.prepush.testfirst",))
+def shell_c_command(toks: List[str]) -> Optional[str]:
+    """The first of :func:`shell_c_commands` (None when there is none)."""
+    words = shell_c_commands(toks)
+    return words[0] if words else None
+
+
+_PY_VALUE_OPTS = frozenset({"-W", "-X", "--check-hash-based-pycs"})
 
 
 def harness_push_args(toks: List[str]) -> Optional[List[str]]:
     """The ``git push`` arguments of ``python -m harness push …`` (that command passes them on to
-    ``git push``, so it is judged like one); None when ``toks`` is not that command."""
+    ``git push``, so it is judged like one); None when ``toks`` is not that command. Spellings:
+    ``-m harness`` / ``-mharness`` / ``-m harness.__main__`` followed by ``push``, and
+    ``-m harness.prepush.testfirst`` (also with interpreter options before ``-m``)."""
     if not toks or not re.match(r"^python[0-9.]*$", os.path.basename(toks[0])):
         return None
-    for i, t in enumerate(toks[1:-1], 1):
-        if t != "-m":
+    i = 1
+    while i < len(toks):
+        t = toks[i]
+        if t == "-m" or (t.startswith("-m") and len(t) > 2):
+            mod = t[2:] if t != "-m" else (toks[i + 1] if i + 1 < len(toks) else "")
+            rest = toks[i + (1 if t != "-m" else 2):]
+            if mod.endswith(".__main__"):
+                mod = mod[:-len(".__main__")]
+            if mod == "harness.prepush.testfirst":
+                return rest
+            if mod == "harness" and rest[:1] == ["push"]:
+                return rest[1:]
+            return None
+        if t in _PY_VALUE_OPTS:
+            i += 2
             continue
-        for mod in _HARNESS_PUSH_MODULES:
-            if tuple(toks[i + 1:i + 1 + len(mod)]) == mod:
-                return toks[i + 1 + len(mod):]
-        return None
+        if t.startswith("-"):
+            i += 1
+            continue
+        return None                                    # a script: not the module
     return None
+
+
+def env_bypasses(environ: Mapping[str, str], *, extra_envs: Optional[Mapping[str, tuple]] = None) -> List[str]:
+    """``NAME=value`` of each variable in ``environ`` that disables or redirects hooks of a push
+    (the families 2 and 3 above, judged on a real environment: an unknowable value cannot occur)."""
+    table = dict(DEFAULT_GATE_ENVS)
+    table.update(extra_envs or {})
+    out = []
+    for name in sorted(environ):
+        if name in table or name == "GIT_CONFIG_PARAMETERS" or name.startswith("GIT_CONFIG_KEY_"):
+            if env_disables(name, environ[name], table):
+                out.append("%s=%s" % (name, environ[name]))
+    return out
 
 
 def is_no_verify(verb: str, a: str) -> bool:

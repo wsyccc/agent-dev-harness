@@ -153,6 +153,9 @@ def test_not_swallowed(cmd):
     "bash -O extglob -c 'git commit -n -m x'",
     "bash -eo pipefail -c 'git push --no-verify'",
     "bash -c -o pipefail 'git push --no-verify'",
+    "zsh --emulate sh -c 'git push --no-verify'",          # an option the gate does not know
+    "bash --norc --posix -c 'git commit -n -m x'",
+    "bash -c 'echo ok' _ 'git push --no-verify'",          # positional words are judged too
 ])
 def test_bypass_behind_reserved_words_and_bundled_shell_flags(cmd):
     assert gatebypass.hits(cmd)
@@ -164,7 +167,11 @@ def test_bypass_behind_reserved_words_and_bundled_shell_flags(cmd):
     ("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp/x "
      "python3 -m harness push origin HEAD:main", True),
     ("HUSKY=0 python -m harness.prepush.testfirst origin HEAD:main", True),
+    ("HUSKY=0 python3 -mharness push origin HEAD:main", True),
+    ("HUSKY=0 python3 -m harness.__main__ push origin HEAD:main", True),
+    ("HUSKY=0 python3 -X dev -m harness push origin HEAD:main", True),
     ("python -m harness push origin HEAD:main", False),
+    ("python script.py -m harness push --no-verify", False),
     ("python -m harness hold add HEAD --reason x --no-verify", False),
     ("python -m pytest --no-verify", False),
 ])
@@ -173,8 +180,10 @@ def test_harness_push_is_judged_like_git_push(cmd, hit):
 
 
 def test_shell_c_command_only_for_a_real_c_flag():
-    assert gatebypass.shell_c_command(["bash", "script.sh", "-c"]) is None
+    assert gatebypass.shell_c_command(["bash", "script.sh"]) is None
+    assert gatebypass.shell_c_commands(["bash", "script.sh", "-c"]) == ["script.sh"]   # judged, harmless
     assert gatebypass.shell_c_command(["zsh", "-ec", "x"]) == "x"
+    assert gatebypass.shell_c_commands(["zsh", "--emulate", "sh", "-c", "y"]) == ["sh", "y"]
     assert gatebypass.shell_c_command(["git", "-c", "x"]) is None
     assert gatebypass.shell_c_command(["bash", "-o", "pipefail", "script.sh"]) is None
     assert gatebypass.shell_c_command(["bash", "+O", "extglob", "-c", "y"]) == "y"

@@ -73,10 +73,22 @@ def first_parent_chain(repo: str, local_sha: str, remote_sha: str) -> List[str]:
 PATCH_ID_MAX_COMMITS = 2000
 
 
+#: Diff options pinned for patch ids: a hold and the push that checks it may run under different
+#: git configurations (``diff.noprefix``, ``diff.renames``, ``diff.algorithm``, textconv …), and
+#: every one of those changes the diff text and so the patch id.
+PATCH_DIFF_OPTS = ("--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/",
+                   "--dst-prefix=b/", "--diff-algorithm=myers", "--indent-heuristic", "-U3",
+                   "--ignore-submodules=none")
+
+
 def _patch_id_lines(repo: str, rng: List[str]) -> Optional[Dict[str, str]]:
-    """``{patch id: commit}`` of the non-merge commits of a rev-list range; None = git failed."""
-    log = _git(repo, "log", "-p", "--no-merges", "--no-color", "--no-ext-diff",
-               "--max-count=%d" % PATCH_ID_MAX_COMMITS, "--format=commit %H", *rng)
+    """``{patch id: commit}`` of the non-merge commits of a rev-list range; None = git failed or the
+    range has more than :data:`PATCH_ID_MAX_COMMITS` commits (a partial map would read as "the held
+    change is not in the push" — cannot judge = block)."""
+    cnt = _git(repo, "rev-list", "--count", "--no-merges", *rng)
+    if cnt.returncode != 0 or not cnt.stdout.strip().isdigit() or int(cnt.stdout) > PATCH_ID_MAX_COMMITS:
+        return None
+    log = _git(repo, "log", "-p", "--no-merges", *PATCH_DIFF_OPTS, "--format=commit %H", *rng)
     if log.returncode != 0:
         return None
     if not log.stdout.strip():
@@ -128,6 +140,9 @@ def gate(repo: str, refs_text: str, remote: str) -> int:
             return 0
         refs = [r for r in gitscan.parse_refs(refs_text) if not gitscan.is_zero(r[1])]
         anc = is_ancestor(repo)
+        for sha, rec in list(active.items()):
+            if "patch_id" not in rec and exists(repo)(sha):  # a hold written before patch ids existed
+                active[sha] = dict(rec, patch_id=commit_patch_id(repo, sha))
         result = H.decide(active, refs, exists=exists(repo), is_ancestor=anc, patch_ids=patch_ids(repo))
     except (OSError, ValueError, RuntimeError) as e:
         sys.stderr.write("pre-push: cannot check push holds (%s) -> blocked\n" % e)
