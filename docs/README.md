@@ -7,7 +7,7 @@ are changing; `devtools/kb which <path>` names it.
 | --- | --- | --- |
 | core | [design/core.md](design/core.md) | package layout and roadmap packages, configuration registry and `.env.example`, plugin seams, state files, card ids, CLI, examples |
 | pipeline | [design/pipeline.md](design/pipeline.md) | pod scheduler and occupancy, agent seam, feature pipeline, review loop and arbiter, model-call chain |
-| gates | [design/gates.md](design/gates.md) | command gates (hook bypass, swallowed exit codes), shell lexer, read gate, Claude Code hook wrappers |
+| gates | [design/gates.md](design/gates.md) | command gates (hook bypass, swallowed exit codes, shared work tree), Stop-time foreground-wait gate, shell lexer, read gate, Claude Code hook wrappers |
 | push-gates | [design/push-gates.md](design/push-gates.md) | leak gate (built-in shapes, private denylist, allowlist, CI), split classifier, pre-push order, receipt-scoped tests, release tags |
 | devtools | [design/dev-gates.md](design/dev-gates.md) | this repo's dev contract: `devtools/setup-dev`, repo hooks in `.claude/settings.json`, knowledge-base routing and lint |
 

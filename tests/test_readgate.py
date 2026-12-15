@@ -117,6 +117,9 @@ def test_repo_read_gate_requires_area_doc_for_code(tmp_path):
     ("git config core.hooksPath githooks", 0),
     (".venv/bin/python -m pytest -q | tail -3", 0),
     ("cat <<EOF\nx\nEOF", 0),
+    ("git stash", 2),
+    ("git add -A && git commit -m x", 2),
+    ("git add harness/x.py && git commit -F msg.txt", 0),
 ])
 def test_repo_bash_gate(cmd, rc):
     assert _hook("bash_gate.py", {"tool_name": "Bash", "tool_input": {"command": cmd}})[0] == rc

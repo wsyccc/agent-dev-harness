@@ -4,8 +4,28 @@
       {
         "matcher": "Bash",
         "hooks": [
-          {"type": "command", "command": "python3 /path/to/agent-dev-harness/harness/hooks/block_gate_bypass.py"},
-          {"type": "command", "command": "python3 /path/to/agent-dev-harness/harness/hooks/require_pipe_verdict.py"}
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent-dev-harness/harness/hooks/block_gate_bypass.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent-dev-harness/harness/hooks/require_pipe_verdict.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent-dev-harness/harness/hooks/block_shared_tree.py"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent-dev-harness/harness/hooks/require_foreground_wait.py"
+          }
         ]
       }
     ]

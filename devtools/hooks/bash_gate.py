@@ -5,7 +5,9 @@
      (harness/gates/gatebypass.py; the allowed hooks directory is this repo's `githooks`). Setting the
      leak gate's own configuration inline on a commit / push (LEAK_GATE_ENVS) counts as disabling it:
      the real values live in the shell profile, never on the command line;
-  2. swallowed exit codes: `git push ... | tail`, `pytest | head`, ... (harness/gates/pipeverdict.py).
+  2. swallowed exit codes: `git push ... | tail`, `pytest | head`, ... (harness/gates/pipeverdict.py);
+  3. shared work tree: `git stash`, `git add -A` / `.`, `git commit -a` (harness/gates/sharedtree.py) -
+     several agents may work in one checkout; commit your own paths only.
 Exit 0 = allow, exit 2 + stderr = deny (all findings listed). Infrastructure fails open (unreadable
 payload, a check that cannot import or lex -> that check allows, trace on stderr); a verdict blocks.
 """
@@ -40,7 +42,15 @@ def _pipes(cmd: str) -> str:
     return "This pipeline hides the exit code you need:\n" + P.describe(found) if found else ""
 
 
-CHECKS = (("gate-bypass", _bypass), ("pipe-verdict", _pipes))
+def _shared(cmd: str) -> str:
+    if "git" not in cmd:
+        return ""
+    from harness.gates import sharedtree as S  # noqa: PLC0415
+    found = S.hits(cmd)
+    return S.describe(found) if found else ""
+
+
+CHECKS = (("gate-bypass", _bypass), ("pipe-verdict", _pipes), ("shared-tree", _shared))
 
 
 def main() -> int:

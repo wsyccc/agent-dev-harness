@@ -59,6 +59,11 @@ blocking, stricter `__version__` parsing for release tags).
 - **Fixes**: a built-in plugin name with surrounding spaces is constructed like the built-in
   (it resolved to it but was called like a third-party factory); a release tag is refused when a
   later statement changes `__version__` (`+=`, annotations).
+- **New gates**: `harness.gates.sharedtree` + hook `block_shared_tree.py` (no `git stash`, `git add
+  -A` / `.`, `git commit -a` in a work tree other agents share; this repo's bash gate includes it) and
+  `harness.gates.stopgate` + Stop hook `require_foreground_wait.py` (a headless session cannot end
+  its turn while its background tasks run). New registered key `CLAUDE_CODE_ENTRYPOINT` (set by
+  Claude Code; configuration names may now be `HARNESS_*` or a listed foreign name).
 - **Split classifier**: `python -m harness split-classify` (first-match rules, leak-hit counts,
   reproducible table).
 - **Dev contract**: `AGENTS.md`, `REVIEW_GUIDE.md`, `docs/` knowledge base, `devtools/setup-dev`,

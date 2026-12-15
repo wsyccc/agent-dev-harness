@@ -19,7 +19,7 @@ def test_every_key_is_documented_and_typed():
     assert len(names) == len(set(names))
     for k in C.KEYS:
         assert k.help.strip() and k.example.strip() and k.kind in C.KINDS, k.name
-        assert k.name.startswith("HARNESS_")
+        assert k.name.startswith("HARNESS_") or (k.name in C.FOREIGN and k.env_only), k.name
 
 
 def test_nothing_outside_config_reads_the_environment():

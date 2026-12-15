@@ -69,9 +69,29 @@ the result, then write.
 
 ## 5. Hook wrappers (`harness/hooks/`)
 
-`block_gate_bypass.py` and `require_pipe_verdict.py` are standalone hooks for any repo (wiring
-example: `harness/hooks/settings.example.json`). This repo's own wiring is the combined
-`devtools/hooks/bash_gate.py`.
+`block_gate_bypass.py`, `require_pipe_verdict.py`, `block_shared_tree.py` (PreToolUse Bash) and
+`require_foreground_wait.py` (Stop) are standalone hooks for any repo (wiring example:
+`harness/hooks/settings.example.json`). This repo's own wiring is the combined
+`devtools/hooks/bash_gate.py` (bypass + pipe verdict + shared tree) and the Stop hook.
+
+## 6. `gates/sharedtree.py` — do not take other agents' work
+
+Several agents may share one checkout. Blocked: `git stash` that creates a stash (bare, `push`,
+`save` — also with paths: it is still a stash), and sweeping staging: `git add -A|--all|-u|--update`,
+`git add .` / `:/` / `*`, `git commit -a|--all` (also bundled `-am`; `-ma` is a message "a").
+Allowed: `git stash list|show` (read), `pop|apply` (recovery — never block the recovery path),
+`drop|clear|create|store|branch`; `git add <paths>`; anything after `--` is a path. The verdict is
+per git sub-command (`gatebypass.git_subcommand`), never a token set: `git log --grep stash` and
+`echo git stash` are not stashes. Scope = wherever the hook is installed (shared checkouts).
+
+## 7. `gates/stopgate.py` — a headless turn does not end with work in flight
+
+Claude Code `Stop` payloads carry `background_tasks` (live tasks only). When
+`CLAUDE_CODE_ENTRYPOINT` is headless (`sdk-cli`) and a task is not in a terminal status, the hook
+blocks the stop (`{"decision": "block", "reason": …}`) and names every task id: the process exits
+with the turn and kills them. Interactive sessions are allowed (a person decides); a payload without
+the list is allowed with a warning ("cannot tell" is not "none"); `stop_hook_active` does not exempt
+(Claude Code caps consecutive Stop blocks itself). Register on `Stop`, not `SubagentStop`.
 
 ## Known limits
 

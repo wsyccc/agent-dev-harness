@@ -12,7 +12,7 @@ you write anything.
 | `harness/plugins/` | seam implementations that talk to third-party tools (`tracker/local_json`, `codehost/github`) | `docs/design/core.md` |
 | `harness/knowledge/`, `harness/board/` | reserved packages (no code yet) | `docs/design/core.md` |
 | `harness/pods/`, `harness/dispatch/`, `harness/review/`, `harness/models/` | scheduler + occupancy, agent seam + feature pipeline, review loop + arbiter, model-call chain | `docs/design/pipeline.md` |
-| `harness/gates/`, `harness/hooks/` | pure command verdicts, read gate, Claude Code hook wrappers | `docs/design/gates.md` |
+| `harness/gates/`, `harness/hooks/` | pure command verdicts (hook bypass, exit codes, shared work tree, Stop-time wait), read gate, Claude Code hook wrappers | `docs/design/gates.md` |
 | `harness/prepush/`, `harness/leakguard/`, `githooks/`, `.github/`, `.harness/` | leak gate, pre-push test scope, release tags, CI | `docs/design/push-gates.md` |
 | `devtools/`, `.claude/`, `tests/conftest.py` | this repo's own dev contract (setup, repo hooks, knowledge-base lint) | `docs/design/dev-gates.md` |
 | `commands/`, `examples/` | workflow commands (reserved) and runnable examples / private-config templates | `docs/design/core.md` |

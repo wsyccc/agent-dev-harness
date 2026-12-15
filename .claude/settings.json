@@ -21,6 +21,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/devtools/hooks/run \"$CLAUDE_PROJECT_DIR\"/harness/hooks/require_foreground_wait.py",
+            "timeout": 15
+          }
+        ]
+      }
     ]
   }
 }

@@ -91,12 +91,20 @@ KEYS: Tuple[Key, ...] = (
     Key("HARNESS_AGENT_TIMEOUT_S", "3600",
         "Wall-clock limit for one headless agent turn.",
         "3600", kind="int"),
+    Key("CLAUDE_CODE_ENTRYPOINT", "",
+        "Set by Claude Code for the processes it starts (hooks included); `sdk-cli` = a headless "
+        "`claude -p` run. Read by the foreground-wait Stop hook to tell headless sessions from "
+        "interactive ones. Not something to set by hand.",
+        "sdk-cli", env_only=True),
     Key("HARNESS_MODEL_COOLDOWN_S", "1800",
         "Cooldown applied to a rate-limited engine in the model-call chain when it gives no "
         "retry-after.",
         "1800", kind="int"),
 )
 _BY_NAME: Dict[str, Key] = {k.name: k for k in KEYS}
+#: Registered names that another program sets (not ``HARNESS_*``). Always ``env_only``: they describe
+#: the running process, so an env file must not be able to fake them.
+FOREIGN = frozenset({"CLAUDE_CODE_ENTRYPOINT"})
 
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
