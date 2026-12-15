@@ -54,7 +54,7 @@ DEFAULT_CONFIG = {
 
 
 def git(*args: str, cwd: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, errors="replace")
 
 
 def parse_refs(text: str) -> List[str]:
@@ -77,7 +77,7 @@ def load_config(repo: str, rev: Optional[str] = None) -> dict:
     cfg = dict(DEFAULT_CONFIG)
     if rev:
         p = subprocess.run(["git", "--no-replace-objects", "cat-file", "blob", "%s:%s" % (rev, CONFIG_FILE)],
-                           cwd=repo, capture_output=True, text=True)
+                           cwd=repo, capture_output=True, text=True, errors="replace")
         if p.returncode == 0:
             cfg.update(json.loads(p.stdout))
         return cfg
@@ -130,7 +130,7 @@ test_env.__test__ = False   # a helper, not a pytest test
 def _run_tests(argv: List[str], cwd: str) -> tuple:
     t0 = time.monotonic()
     p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                       env=test_env())
+                       errors="replace", env=test_env())     # test output may hold any bytes
     sys.stderr.write(p.stdout[-20000:])
     return p.returncode, p.stdout, time.monotonic() - t0
 

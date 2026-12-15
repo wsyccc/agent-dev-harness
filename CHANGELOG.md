@@ -58,8 +58,9 @@ blocking, stricter `__version__` parsing for release tags).
   `{ …; }`, `!`), `sh|bash|zsh` with bundled flags and value-taking options (`bash -lc '…'`,
   `bash -o pipefail -c '…'`; every non-option word of a `-c` call is judged, so an unknown option
   cannot hide the command; a script that uses `"$@"` / `$1` is judged with its arguments
-  substituted), peel the common wrappers with their option values (`timeout 600 …`, `nice -n 5 …`,
-  `sudo -iu …`, `xargs …`, `env -S …`),
+  substituted), peel the common wrappers with their option values (`timeout 600 …`, `gtimeout`,
+  `nice -n 5 …`, `sudo -iu …`, `doas`, `xargs …`, `env -S …`), read both forms of
+  `GIT_CONFIG_PARAMETERS`,
   and judge `python -m harness push …` (any spelling, also `-Bm`) like `git push …`.
 - **Leak gate**: one more single-vendor URL shape (a push-notification service) moved from the
   built-in webhook rule to the private denylist; Slack / Discord webhook shapes stay built in.

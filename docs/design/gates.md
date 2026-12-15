@@ -50,9 +50,10 @@ only when no word lexes does the call fail open. A script that uses its position
 Wrappers that run the rest of the line (`shellsplit.WRAPPER_VALUE_OPTS`: `env` — also `env -S
 '…'`, `-S'…'`, `-iS '…'` — `command`, `exec`, `nohup`, `time`, `nice`, `sudo`, `doas`, `timeout` /
 `gtimeout`, `stdbuf`, `ionice`, `caffeinate`, `xargs`) are peeled with their options, including the
-options that take a value, also as the last letter of a bundle (`nice -n 5`, `timeout -s KILL 600`,
-`sudo -iu dev`, `xargs -0I {}`), and `timeout`'s duration, so `timeout 600 git push …` is judged as
-the push.
+options that take a value the way getopt reads them — the first such letter of a bundle takes the
+rest of the word, or the next word when it is the last letter (`nice -n 5`, `timeout -k10s 600`,
+`sudo -iu dev`, `sudo -uroot`, `xargs -0I {}`, `env -uHUSKY`) — and `timeout`'s duration, so
+`timeout 600 git push …` is judged as the push.
 
 `python -m harness push …` passes its arguments to `git push`, so it is judged like `git push …`
 (`gatebypass.harness_push_args`, also `-mharness`, `-m harness.__main__`, interpreter options and
@@ -143,7 +144,10 @@ complexity:
   (stash, sweeping staging); commands that *discard* it — `git checkout -- .`, `git restore .`,
   `git reset --hard`, `git clean -f` — are not covered;
 - **Stop gate payload**: it relies on an undocumented `background_tasks` field (§7); without it the
-  gate cannot see background work and only warns.
+  gate cannot see background work and only warns;
+- **arguments reached indirectly in a `-c` script**: the positional words are substituted only where
+  the script names them (`"$@"`, `$1`); a loop (`for a in "$@"`), `shift`, `${@:2}` or a copy into a
+  variable (`f=$1`) is not followed.
 
 ## Pitfalls
 

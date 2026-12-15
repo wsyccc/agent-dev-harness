@@ -167,20 +167,25 @@ def split_prefix(toks: List[str]) -> Tuple[dict, List[str]]:
             values = WRAPPER_VALUE_OPTS[name]
             while rest and rest[0].startswith("-") and rest[0] != "--":
                 opt = rest.pop(0)
-                if name == "env":                        # env -S 'cmd args': the string is the command
-                    m = re.fullmatch(r"(?:--split-string=|-[A-Za-z0-9]*S)(.*)", opt, re.S)
-                    if m and m.group(1):
-                        rest = m.group(1).split() + rest     # -S'…' / -iS'…' / --split-string=…
-                        continue
-                    if (m or opt == "--split-string") and rest:
-                        rest = rest.pop(0).split() + rest
-                        continue
+                if opt.startswith("--"):
+                    if name == "env" and opt.startswith("--split-string"):
+                        val = opt.partition("=")[2] if "=" in opt else (rest.pop(0) if rest else "")
+                        rest = val.split() + rest        # env --split-string='cmd args'
+                    elif opt in values and rest:
+                        rest.pop(0)                      # --signal KILL
+                    continue
                 if name == "nice" and re.fullmatch(r"-[0-9]+", opt):
                     continue                             # nice -5
-                if opt in values or (not opt.startswith("--") and len(opt) > 2 and "-" + opt[-1] in values
-                                     and opt[1:-1].isalnum()):
-                    if rest:
-                        rest.pop(0)                      # the option's value (also -iu dev, -0I {})
+                letters = opt[1:]
+                for k, ch in enumerate(letters):         # getopt: the first letter that takes a value
+                    if name == "env" and ch == "S":      # takes the rest of the word, else the next word
+                        val = letters[k + 1:] or (rest.pop(0) if rest else "")
+                        rest = val.split() + rest        # env -S 'cmd args': the string is the command
+                        break
+                    if "-" + ch in values:
+                        if k == len(letters) - 1 and rest:
+                            rest.pop(0)                  # -n 5, -iu dev, -0I {}  (-k10s, -uroot: attached)
+                        break
             if rest and rest[0] == "--":
                 rest.pop(0)
             for _ in range(WRAPPER_POSITIONALS.get(name, 0)):

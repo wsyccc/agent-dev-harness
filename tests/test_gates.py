@@ -173,6 +173,11 @@ def test_not_swallowed(cmd):
     "env -iS 'git push --no-verify'",
     "gtimeout 60 git push --no-verify",
     "bash -c 'git push $0' --no-verify",
+    "timeout -k10s 600 git push --no-verify",               # an attached value is not a bundle
+    "sudo -uroot git push --no-verify",
+    "env -uHUSKY git push --no-verify",
+    "caffeinate -dimst 3600 git push --no-verify",
+    "env --split-string='git push --no-verify'",
 ])
 def test_bypass_behind_reserved_words_and_bundled_shell_flags(cmd):
     assert gatebypass.hits(cmd)
@@ -217,6 +222,7 @@ def test_shell_c_command_only_for_a_real_c_flag():
     "bash -c 'echo \"$1\"' _ -n", "sh -c 'head -n 5 \"$1\"' _ -n", "sh -c 'sort \"$@\"' _ -rn f",
     "bash -c 'git push \"$@\"' _ -n", "bash -c 'git log \"$@\"' _ --no-verify", "nice -n5 make",
     "sudo -u x make", "env -i PATH=/usr/bin make", "xargs -0 -r rm",
+    "bash -c 'git commit -m \"$*\"' _ fix the -n flag",          # "$*" is one word: a message
 ])
 def test_wrappers_and_positional_words_do_not_over_block(cmd):
     assert gatebypass.hits(cmd) == [], cmd

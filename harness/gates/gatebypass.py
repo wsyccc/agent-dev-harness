@@ -326,6 +326,8 @@ def expand_positional(toks: List[str]) -> List[str]:
 
         def repl(m, args=args):
             name = next(g for g in m.groups() if g is not None)
+            if name == "*" and m.group(0).startswith('"'):
+                return shlex.quote(" ".join(args[1:]))   # "$*" is one word
             if name in "@*":
                 return " ".join(shlex.quote(a) for a in args[1:])
             k = int(name)
@@ -405,12 +407,13 @@ def env_bypasses(environ: Mapping[str, str], *, extra_envs: Optional[Mapping[str
             for key, val in _PARAM_PAIR.findall(value or ""):
                 if not val and "=" in key:
                     key, _, val = key.partition("=")     # the older form: 'core.hooksPath=/x'
-                if _redirecting_key(key) and not (key.lower() == HOOKS_PATH_KEY and val in allowed_hooks_paths):
+                if _redirecting_key(key) and not (key.lower() == HOOKS_PATH_KEY
+                                                  and val.rstrip("/") in allowed_hooks_paths):
                     out.append("%s=%s" % (name, value))
                     break
         elif name.startswith("GIT_CONFIG_KEY_") and _redirecting_key(value):
             val = environ.get("GIT_CONFIG_VALUE_" + name[len("GIT_CONFIG_KEY_"):], "")
-            if not (value.strip().lower() == HOOKS_PATH_KEY and val in allowed_hooks_paths):
+            if not (value.strip().lower() == HOOKS_PATH_KEY and val.rstrip("/") in allowed_hooks_paths):
                 out.append("%s=%s" % (name, value))
     return out
 

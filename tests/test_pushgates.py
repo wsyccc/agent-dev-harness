@@ -377,6 +377,15 @@ def pushable(tmp_path):
     return r, remote
 
 
+def test_test_output_that_is_not_utf8_does_not_break_the_hook(tmp_path):
+    r = str(tmp_path / "r")
+    cfg = {"full": ["{python}", "-c", "import sys; sys.stdout.buffer.write(bytes([0xff, 0xfe, 10]))"],
+           "guard": ["{python}", "-c", "print('guard')"], "cheap_globs": ["docs/**"]}
+    make_repo(r, commits=1, prepush=cfg)
+    sha = g(r, "rev-parse", "HEAD")
+    assert P.test_one(r, sha, P.load_config(r, sha), os.path.join(r, ".git", "harness-receipts.jsonl")) == 0
+
+
 def test_test_first_push_runs_full_before_connecting_and_records(pushable, capsys):
     r, remote = pushable
     assert TF.push(r, ["origin", "HEAD:refs/heads/main"]) == 0

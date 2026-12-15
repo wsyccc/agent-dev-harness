@@ -50,7 +50,7 @@ Exit codes: git's; 1 when the tests are red, a commit is held, or the remote has
 
 
 def _git(repo: str, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, errors="replace")
 
 
 LS_REMOTE_TIMEOUT_S = 60          # a dead remote must not hang the push before any test runs
@@ -62,7 +62,7 @@ def _remote_tip(repo: str, remote: str, branch: str):
         return None
     try:
         p = subprocess.run(["git", "ls-remote", remote, "refs/heads/" + branch], cwd=repo,
-                           capture_output=True, text=True, timeout=LS_REMOTE_TIMEOUT_S)
+                           capture_output=True, text=True, errors="replace", timeout=LS_REMOTE_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return None
     if p.returncode != 0:

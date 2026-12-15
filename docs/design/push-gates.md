@@ -105,6 +105,8 @@ Known limits (by design, documented):
   pass (a non-ASCII denylist term in UTF-16 is not found). Keep such files out, or review them;
 - the hooks trust the checkout's `.venv` and the `git` on `PATH` (with no `.venv`, `python3` from
   `PATH`): whoever can rewrite those can bypass any local hook. CI is the backstop;
+- push holds compute patch ids over the whole diff of the pushed range in memory (a large binary
+  costs several times its size while the hook runs);
 - the CI gitleaks action is pinned by SHA — the object id of its `v2` tag, which points at commit
   `ff98106e` (v2.3.9); an object id covers what it points at, so a moved tag cannot change what CI
   runs. Updating it is a deliberate edit of `.github/workflows/ci.yml`;
