@@ -1,0 +1,231 @@
+"""Configuration: every value a deployment may change, declared once in :data:`KEYS`.
+
+Why a registry instead of ``os.environ.get`` at each call site: a value read in one module and
+documented nowhere is a value nobody can find when a deployment misbehaves. So:
+
+* every configurable value is a :class:`Key` here (name, default, what it does, an example);
+* ``.env.example`` at the repo root is **generated** from this table (``python -m harness config
+  --example``) and a test compares the two, so the documented list is complete by construction;
+* another test fails if any module outside this one reads ``os.environ`` directly;
+* asking for a name that is not registered raises ``KeyError`` — never a silent default.
+
+Sources, highest priority first:
+
+1. the process environment;
+2. an env file: ``HARNESS_ENV_FILE`` if set, else ``.env`` at the checkout root (if it exists).
+   Only registered names are taken from it; anything else is reported by :attr:`Config.unknown`;
+3. the key's default.
+
+Keys marked ``env_only`` are read by shell code (the git hooks) straight from the process
+environment; an env file cannot reach them, and ``.env.example`` lists them commented out.
+
+The env-file parser (:func:`parse_env_file`) is deliberately small: ``KEY=value`` lines, optional
+``export`` prefix, ``#`` comments, single or double quotes around the whole value. No variable
+interpolation and no multi-line values — a config file that needs a shell to read is not data.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from typing import Dict, List, Mapping, Optional, Tuple
+
+#: The checkout root (the directory that contains the ``harness`` package).
+CHECKOUT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+KINDS = ("str", "int", "float", "path", "paths")
+
+
+@dataclass(frozen=True)
+class Key:
+    name: str
+    default: str
+    help: str
+    example: str
+    kind: str = "str"        # one of KINDS; "paths" = os.pathsep-separated list
+    env_only: bool = False   # read by shell hooks from the process environment only
+
+
+KEYS: Tuple[Key, ...] = (
+    Key("HARNESS_ENV_FILE", "",
+        "Path of the env file to load instead of `.env` at the checkout root. Must be set in the "
+        "process environment (an env file cannot point at itself).",
+        "/etc/agent-dev-harness/env", kind="path", env_only=True),
+    Key("PYTHON", "",
+        "Interpreter the pre-push hook runs the gate with. Empty = the checkout's `.venv`, else "
+        "`python3`. It must be a Python 3 that can import pytest, or the push is blocked.",
+        "/usr/local/bin/python3", kind="path", env_only=True),
+    Key("HARNESS_PRIVATE_DIR", "~/.config/agent-dev-harness",
+        "Directory for deployment-private files that must never be committed to a public repo "
+        "(the leak denylist, file-split rules). Keep it outside every repository.",
+        "~/.config/agent-dev-harness", kind="path"),
+    Key("HARNESS_LEAK_DENYLIST", "",
+        "Private term list(s) the leak gate blocks on, separated by the OS path separator. Empty = "
+        "`$HARNESS_PRIVATE_DIR/leak-denylist.txt`. A missing file blocks commits and pushes; an "
+        "empty file means 'nothing private'. Format: examples/private/leak-denylist.txt.",
+        "~/.config/agent-dev-harness/leak-denylist.txt", kind="paths"),
+    Key("HARNESS_PREPUSH_LOCK_TIMEOUT_S", "1800",
+        "Seconds a push waits for another push's test run on the same machine before giving up.",
+        "1800", kind="int"),
+    Key("HARNESS_STATE_LOCK_TIMEOUT_S", "60",
+        "Seconds a state-file writer waits for the file lock before failing with the holder's pid.",
+        "60", kind="float"),
+    Key("HARNESS_TRACKER", "local_json",
+        "IssueTracker plugin: a built-in name (`local_json`) or a `module:attribute` spec.",
+        "my_pkg.trackers:JiraTracker"),
+    Key("HARNESS_TRACKER_FILE", "state/tracker.json",
+        "Data file of the `local_json` tracker.",
+        "state/tracker.json", kind="path"),
+    Key("HARNESS_CODEHOST", "github",
+        "CodeHost plugin: a built-in name (`github`) or a `module:attribute` spec.",
+        "github"),
+    Key("HARNESS_CODEHOST_LOGIN", "",
+        "Account the harness acts as on the code host; its own comments are never treated as "
+        "review feedback. Required by the `github` plugin.",
+        "my-bot"),
+    Key("HARNESS_GH_BIN", "gh",
+        "GitHub CLI executable used by the `github` code-host plugin.",
+        "/usr/local/bin/gh"),
+    Key("HARNESS_CLAUDE_BIN", "claude",
+        "Claude Code CLI executable used to run headless agent turns.",
+        "/usr/local/bin/claude"),
+    Key("HARNESS_AGENT_TIMEOUT_S", "3600",
+        "Wall-clock limit for one headless agent turn.",
+        "3600", kind="int"),
+    Key("HARNESS_MODEL_COOLDOWN_S", "1800",
+        "Cooldown applied to a rate-limited engine in the model-call chain when it gives no "
+        "retry-after.",
+        "1800", kind="int"),
+)
+_BY_NAME: Dict[str, Key] = {k.name: k for k in KEYS}
+
+_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
+
+
+def key(name: str) -> Key:
+    """The registered key; ``KeyError`` for an unregistered name (register it in :data:`KEYS`)."""
+    try:
+        return _BY_NAME[name]
+    except KeyError:
+        raise KeyError("config key %r is not registered in harness.core.config.KEYS" % name) from None
+
+
+def parse_env_file(text: str) -> Dict[str, str]:
+    """``KEY=value`` lines -> dict. Pure. Malformed lines are ignored (``unknown`` reports names)."""
+    out: Dict[str, str] = {}
+    for raw in (text or "").splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = _LINE.match(s)
+        if not m:
+            continue
+        name, val = m.group(1), m.group(2)
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in "'\"":
+            val = val[1:-1]
+        elif " #" in val:
+            val = val.split(" #", 1)[0].rstrip()
+        out[name] = val
+    return out
+
+
+class Config:
+    """Resolved values. Typed getters convert and raise ``ValueError`` naming the key on garbage."""
+
+    def __init__(self, values: Mapping[str, str], *, source: Optional[Mapping[str, str]] = None,
+                 unknown: Tuple[str, ...] = ()):
+        self._values = dict(values)
+        self.source = dict(source or {})       # name -> "env" | "<env file path>" | "default"
+        self.unknown = tuple(unknown)          # names in the env file that are not registered
+
+    def raw(self, name: str) -> str:
+        k = key(name)
+        return self._values.get(name, k.default)
+
+    def str(self, name: str) -> str:
+        return self.raw(name)
+
+    def int(self, name: str) -> int:
+        v = self.raw(name)
+        try:
+            return int(v)
+        except ValueError:
+            raise ValueError("%s=%r is not an integer" % (name, v)) from None
+
+    def float(self, name: str) -> float:
+        v = self.raw(name)
+        try:
+            return float(v)
+        except ValueError:
+            raise ValueError("%s=%r is not a number" % (name, v)) from None
+
+    def path(self, name: str) -> str:
+        v = self.raw(name)
+        return os.path.expanduser(v) if v else ""
+
+    def paths(self, name: str) -> List[str]:
+        return [os.path.expanduser(p) for p in self.raw(name).split(os.pathsep) if p.strip()]
+
+
+def env_file_path(environ: Mapping[str, str]) -> str:
+    explicit = environ.get("HARNESS_ENV_FILE", "")
+    return os.path.expanduser(explicit) if explicit else os.path.join(CHECKOUT_ROOT, ".env")
+
+
+def resolve(environ: Mapping[str, str], file_values: Mapping[str, str], file_label: str = "env file") -> Config:
+    """Pure merge of the three sources (see module docstring)."""
+    values: Dict[str, str] = {}
+    source: Dict[str, str] = {}
+    for k in KEYS:
+        if k.name in environ:
+            values[k.name], source[k.name] = environ[k.name], "env"
+        elif k.name in file_values and not k.env_only:
+            values[k.name], source[k.name] = file_values[k.name], file_label
+        else:
+            source[k.name] = "default"
+    unknown = tuple(sorted(n for n in file_values if n not in _BY_NAME))
+    return Config(values, source=source, unknown=unknown)
+
+
+def load(environ: Optional[Mapping[str, str]] = None) -> Config:
+    """Read the process environment (or ``environ``) plus the env file, if any."""
+    env = os.environ if environ is None else environ
+    path = env_file_path(env)
+    try:
+        with open(path, encoding="utf-8") as f:
+            file_values = parse_env_file(f.read())
+    except FileNotFoundError:
+        file_values = {}
+    return resolve(env, file_values, file_label=path)
+
+
+def private_path(cfg: Config, name: str) -> str:
+    """A file inside ``HARNESS_PRIVATE_DIR``."""
+    return os.path.join(cfg.path("HARNESS_PRIVATE_DIR"), name)
+
+
+def render_env_example() -> str:
+    """The text of ``.env.example`` (a test keeps the file equal to this)."""
+    out = ["# Configuration for agent-dev-harness. GENERATED by `python -m harness config --example`;",
+           "# edit harness/core/config.py (KEYS) instead, then regenerate.",
+           "#",
+           "# Copy to `.env` at the checkout root (or point HARNESS_ENV_FILE at a copy) and change what",
+           "# you need. Each assignment below is the DEFAULT, so an unedited copy changes nothing.",
+           "# The process environment always wins over this file.",
+           "# Never put real secrets, private host names or private paths in a committed file.", ""]
+    for k in KEYS:
+        out.append("# %s" % k.name)
+        words, line = k.help.split(), "#  "
+        for w in words:
+            if len(line) + len(w) + 1 > 100:
+                out.append(line.rstrip())
+                line = "#  "
+            line += w + " "
+        out.append(line.rstrip())
+        out.append("#  Example: %s" % k.example)
+        if k.env_only:
+            out.append("#  (process environment only - an env file cannot set this)")
+            out.append("# %s=%s" % (k.name, k.default))
+        else:
+            out.append("%s=%s" % (k.name, k.default))
+        out.append("")
+    return "\n".join(out)

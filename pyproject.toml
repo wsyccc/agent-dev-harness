@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-dev-harness"
+dynamic = ["version"]
+description = "Deterministic plumbing for running headless AI coding agents unattended"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-xdist>=3"]
+
+[tool.setuptools.dynamic]
+version = {attr = "harness.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["harness*"]

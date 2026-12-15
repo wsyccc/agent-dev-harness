@@ -1,0 +1,7 @@
+#!/bin/sh
+# commit-msg: leak-scan the commit message; a finding blocks the commit.
+# Logic: harness/leakguard/hook.py. No skip switch; never use --no-verify.
+REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "commit-msg: cannot locate repository -> blocked" >&2; exit 1; }
+PY="$REPO/.venv/bin/python3"
+[ -x "$PY" ] || PY="python3"
+PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -m harness.leakguard.hook commit-msg "$1"

@@ -1,9 +1,9 @@
 import pytest
 
-from harness.feature import orchestrator, schema, state
-from harness.feature.agents import AgentResult, last_json_block
-from harness.feature.executor import Executor
-from harness.feature.reviewloop import ReviewLoop, is_clean, pr_number
+from harness.dispatch.agents import AgentResult, last_json_block
+from harness.dispatch.feature import orchestrator, schema, state
+from harness.dispatch.feature.executor import Executor
+from harness.review.reviewloop import ReviewLoop, is_clean, pr_number
 
 REPO = "org/app"
 

@@ -1,0 +1,272 @@
+"""Leak guard. Every matching sample is BUILT AT RUNTIME: a literal secret-shaped string in this
+file is exactly what the tree scan exists to catch (docs/pitfalls/push-gates/)."""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from harness.leakguard import classify as K
+from harness.leakguard import denylist as D
+from harness.leakguard import gitscan as G
+from harness.leakguard import rules as RL
+from harness.leakguard.scan import Scanner, mask, parse_allow
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HEX32 = "0123456789abcdef" * 2
+
+
+def rules_hit(text):
+    return sorted({r for r, _, _ in Scanner().scan_line(text)})
+
+
+SHOULD_HIT = [
+    ("-----BEGIN " + "RSA PRIVATE KEY-----", "private-key-block"),
+    ("-----BEGIN " + "PRIVATE KEY-----", "private-key-block"),
+    ("key = AKIA" + "Q" * 16, "aws-access-key"),
+    ("gh" + "p_" + "a1" * 18, "github-token"),
+    ("sk-" + "ant-" + "api03-" + "Zq9" * 8, "anthropic-key"),
+    ("sk-" + "proj-" + "Zq9x" * 10, "openai-style-key"),
+    ("xox" + "b-1234567890-abcdef", "slack-token"),
+    ("AI" + "za" + "Q" * 35, "google-api-key"),
+    ("eyJ" + "a" * 12 + ".eyJ" + "b" * 12 + "." + "c" * 12, "jwt"),
+    ("https://hooks.slack.com/services/" + "T0" * 10, "webhook-url"),
+    ("api_key = '" + "Zq9x" * 5 + "'", "credential-assignment"),
+    ("https://bob:" + "s3cr3tpw" + "@db.corp.invalid/x", "url-credentials"),
+    ("host 10." + "1.2.3", "private-ipv4"),
+    ("172." + "20.0.5", "private-ipv4"),
+    ("192." + "168.1.10.", "private-ipv4"),
+    ("100." + "101.2.3", "private-ipv4"),
+    ("fd7a" + ":115c:a1e0::1", "private-ipv6"),
+    ("box.tail" + "1234.ts.net", "tailnet-host"),
+    ("mail jane.doe" + "@" + "corp.io", "email"),
+    ("ou_" + HEX32, "lark-open-id"),
+    ("oc_" + HEX32, "lark-open-id"),
+    ("tbl" + "AbCdEf0123456789", "lark-table-id"),
+    ("doxcn" + "AbCdEf012345", "lark-doc-token"),
+    ("https://acme" + ".feishu.cn/base/x", "lark-tenant-domain"),
+    ("/Users/" + "jdoe/src", "home-path"),
+    ("/home/" + "jdoe/.ssh", "home-path"),
+]
+
+SHOULD_PASS = [
+    "contact dev" + "@example.com or a@b.test", "git" + "@github.com:org/repo.git",
+    "123+bot" + "@users.noreply.github.com", "docs ip 192.0.2.10 and 203.0.113.5", "10.5 seconds",
+    "version 10.1.2", "/Users/" + "you/project", "/home/" + "runner/work", "sk-" + "test-" + "x" * 40,
+    "api_key = 'your-api-key-here-1234'", "token = '<insert token here>'", "@dataclass", "a@b",
+    "https://open.feishu.cn/open-apis/x", "--no-verify is forbidden", "ou_short", "pkg@1.2.3",
+]
+
+
+@pytest.mark.guard
+@pytest.mark.parametrize("text,rule", SHOULD_HIT)
+def test_builtin_rules_hit(text, rule):
+    assert rule in rules_hit(text)
+
+
+@pytest.mark.guard
+@pytest.mark.parametrize("text", SHOULD_PASS)
+def test_builtin_rules_leave_placeholders_alone(text):
+    assert rules_hit(text) == []
+
+
+def test_rule_sources_do_not_match_themselves():
+    with open(RL.__file__, encoding="utf-8") as f:
+        assert Scanner().scan_text(f.read(), "rules.py") == []
+
+
+def test_mask_never_prints_the_value():
+    secret = "AKIA" + "Q" * 16
+    assert secret not in mask(secret) and "20 chars" in mask(secret)
+
+
+@pytest.mark.guard
+def test_denylist_entries():
+    terms = D.parse("# c\n\nacme\ncs:Swift\nre:\\bfoo[-_]?bar\\b\n汉字\n", source="dl")
+    s = Scanner(terms, builtin=False)
+    hit = lambda t: [r for r, _, _ in s.scan_line(t)]  # noqa: E731
+    assert hit("ACME corp") == ["denylist dl:3"]
+    assert hit("acme_api acme-web acme.example") == ["denylist dl:3"] * 3
+    assert hit("acmesoft") == []
+    assert hit("Swift said") == ["denylist dl:4"] and hit("a swift fox") == []
+    assert hit("FOO_bar") == ["denylist dl:5"]
+    assert hit("中汉字文") == ["denylist dl:6"]
+
+
+def test_denylist_failures_are_errors(tmp_path):
+    with pytest.raises(D.DenylistError, match="line 1"):
+        D.parse("re:(unclosed")
+    with pytest.raises(D.DenylistMissing):
+        D.load([str(tmp_path / "missing.txt")])
+    (tmp_path / "empty.txt").write_text("# nothing private\n")
+    assert D.load([str(tmp_path / "empty.txt")]) == []
+
+
+def test_allowlist_exempts_builtin_shapes_but_never_denylist_terms():
+    allow = parse_allow(json.dumps({"allow": ["acme", r"10\.9\.9\.9"]}))
+    s = Scanner(D.parse("acme"), allow=allow)
+    assert [r for r, _, _ in s.scan_line("10." + "9.9.9 acme")] == ["denylist denylist:1"]
+    with pytest.raises(ValueError):
+        parse_allow('{"allow": "x"}')
+
+
+def test_template_denylist_is_empty_and_parses():
+    with open(os.path.join(ROOT, "examples", "private", "leak-denylist.txt"), encoding="utf-8") as f:
+        assert D.parse(f.read()) == []
+
+
+def test_added_lines_and_comment_stripping():
+    diff = ("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,0 +5,2 @@\n+one\n+two\n"
+            "--- /dev/null\n+++ b/y\n@@ -0,0 +1 @@\n+three\n")
+    assert list(G.added_lines(diff)) == [("x", 5, "one"), ("x", 6, "two"), ("y", 1, "three")]
+    assert G.strip_comments("subj\n# comment\nbody\n# ------------------------ >8 ------------------------\n+x") \
+        == "subj\nbody"
+
+
+# ── real git: hooks and the pre-push gate ────────────────────────────────────────────────────
+
+def git(cwd, *args, check=True, env=None):
+    return subprocess.run(["git", *args], cwd=cwd, check=check, capture_output=True, text=True, env=env)
+
+
+@pytest.fixture
+def leakrepo(tmp_path, monkeypatch):
+    deny = tmp_path / "deny.txt"
+    deny.write_text("acme\n")
+    monkeypatch.setenv("HARNESS_LEAK_DENYLIST", str(deny))
+    r = tmp_path / "r"
+    git(tmp_path, "init", "-q", str(r))
+    for k, v in (("user.email", "dev@example.com"), ("user.name", "Dev"), ("commit.gpgsign", "false")):
+        git(r, "config", k, v)
+    return r
+
+
+def _env(**extra):
+    env = dict(os.environ)
+    env["PYTHONPATH"] = ROOT
+    env.update(extra)
+    return env
+
+
+def test_real_git_commit_runs_both_hooks(leakrepo, monkeypatch):
+    """The shell hooks themselves, through `git commit` (they import the harness via PYTHONPATH)."""
+    monkeypatch.setenv("PYTHONPATH", ROOT)
+    git(leakrepo, "config", "core.hooksPath", os.path.join(ROOT, "githooks"))
+    (leakrepo / "a.txt").write_text("hello acme\n")
+    git(leakrepo, "add", "a.txt")
+    p = git(leakrepo, "commit", "-qm", "add file", check=False)
+    assert p.returncode != 0 and "pre-commit: leak scan" in p.stderr
+    (leakrepo / "a.txt").write_text("hello\n")
+    git(leakrepo, "add", "a.txt")
+    p = git(leakrepo, "commit", "-qm", "about acme", check=False)
+    assert p.returncode != 0 and "commit-msg: leak scan" in p.stderr
+    assert git(leakrepo, "commit", "-qm", "clean", check=False).returncode == 0
+
+
+def test_pre_commit_hook_blocks_staged_private_term(leakrepo):
+    (leakrepo / "a.txt").write_text("hello acme\n")
+    git(leakrepo, "add", "a.txt")
+    p = subprocess.run([sys.executable, "-m", "harness.leakguard.hook", "pre-commit"], cwd=leakrepo,
+                       capture_output=True, text=True, env=_env())
+    assert p.returncode == 1 and "a.txt (staged):1" in p.stderr and "acme" not in p.stderr.split("blocked")[-1]
+
+
+def test_commit_msg_hook_blocks_and_missing_denylist_blocks(leakrepo, tmp_path):
+    msg = tmp_path / "msg"
+    msg.write_text("fix acme thing\n# acme in a git comment is ignored\n")
+    run = lambda env: subprocess.run([sys.executable, "-m", "harness.leakguard.hook", "commit-msg", str(msg)],  # noqa
+                                     cwd=leakrepo, capture_output=True, text=True, env=env)
+    assert run(_env()).returncode == 1
+    msg.write_text("fix the thing\n# acme here is only a comment\n")
+    assert run(_env()).returncode == 0
+    p = run(_env(HARNESS_LEAK_DENYLIST=str(tmp_path / "nope.txt")))
+    assert p.returncode == 1 and "does not exist" in p.stderr
+
+
+def _push_refs(repo, sha, remote_sha="0" * 40, ref="refs/heads/main"):
+    return "refs/heads/main %s %s %s\n" % (sha, ref, remote_sha)
+
+
+def test_scan_push_covers_tree_history_names_and_refs(leakrepo):
+    from harness.leakguard.hook import make_scanner
+    (leakrepo / "ok.txt").write_text("clean\n")
+    git(leakrepo, "add", ".")
+    git(leakrepo, "commit", "-qm", "base")
+    base = git(leakrepo, "rev-parse", "HEAD").stdout.strip()
+    (leakrepo / "tmp.txt").write_text("acme was here\n")            # added and removed inside the push
+    git(leakrepo, "add", ".")
+    git(leakrepo, "commit", "-qm", "add")
+    git(leakrepo, "rm", "-q", "tmp.txt")
+    git(leakrepo, "commit", "-qm", "remove")
+    tip = git(leakrepo, "rev-parse", "HEAD").stdout.strip()
+    s = make_scanner(str(leakrepo))
+    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), s)
+    assert any(f.where.startswith("tmp.txt @") for f in found)       # history, not only the tree
+    assert G.scan_push(str(leakrepo), _push_refs(leakrepo, tip, base), s)  # still in range after base
+    assert any(f.where == "ref name" for f in G.scan_push(str(leakrepo), _push_refs(leakrepo, base, ref="refs/heads/acme-x"), s))
+    (leakrepo / "acme_notes.md").write_text("x\n")
+    git(leakrepo, "add", ".")
+    git(leakrepo, "commit", "-qm", "names")
+    tip2 = git(leakrepo, "rev-parse", "HEAD").stdout.strip()
+    assert any("acme_notes.md" in f.where for f in G.scan_push(str(leakrepo), _push_refs(leakrepo, tip2, tip), s))
+    # a clean push is clean; deletions push nothing
+    git(leakrepo, "rm", "-q", "acme_notes.md")
+    git(leakrepo, "commit", "-qm", "clean")
+    clean_tip = git(leakrepo, "rev-parse", "HEAD").stdout.strip()
+    git(leakrepo, "update-ref", "refs/remotes/origin/main", clean_tip)
+    assert G.scan_push(str(leakrepo), _push_refs(leakrepo, clean_tip, clean_tip), s) == []
+    assert G.scan_push(str(leakrepo), "(delete) %s refs/heads/x %s\n" % ("0" * 40, tip), s) == []
+
+
+def test_prepush_main_blocks_before_running_tests(leakrepo, monkeypatch, capsys):
+    from harness.prepush import run as P
+    (leakrepo / "a.txt").write_text("acme\n")
+    git(leakrepo, "add", ".")
+    git(leakrepo, "commit", "-qm", "x")
+    sha = git(leakrepo, "rev-parse", "HEAD").stdout.strip()
+    monkeypatch.chdir(leakrepo)
+    monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(_push_refs(leakrepo, sha)))
+    monkeypatch.setattr(P, "test_one", lambda *a, **k: pytest.fail("tests must not run on a leaking push"))
+    assert P.main(["origin"]) == 1
+    assert "push blocked" in capsys.readouterr().err
+
+
+# ── split classifier ──────────────────────────────────────────────────────────────────────────
+
+RULES = {"categories": {"pub": "p", "priv": "q"},
+         "rules": [{"glob": "docs/**", "category": "priv"}, {"glob": "lib/*.py", "category": "pub"},
+                   {"glob": "old/**", "category": "pub"}]}
+
+
+def test_classify_first_match_hits_and_problems():
+    cats, rules = K.parse_rules(json.dumps(RULES))
+    rows = K.classify([("lib/a.py", "acme"), ("docs/x.md", None), ("lib/sub/b.py", "")], rules,
+                      Scanner(D.parse("acme"), builtin=False))
+    by = {r.path: r for r in rows}
+    assert by["lib/a.py"].category == "pub" and by["lib/a.py"].hits == 1
+    assert by["docs/x.md"].category == "priv" and by["lib/sub/b.py"].rule == -1
+    probs = K.problems(rows, cats, rules)
+    assert "unclassified: lib/sub/b.py" in probs and any(p.startswith("dead-rule #2") for p in probs)
+    bad = dict(RULES, rules=RULES["rules"] + [{"glob": "x", "category": "nope"}])
+    assert any("unknown-category" in p for p in K.problems(rows, *K.parse_rules(json.dumps(bad))))
+
+
+def test_split_classify_cli_is_reproducible(leakrepo, tmp_path):
+    for p, t in (("lib/a.py", "x = 1\n"), ("docs/n.md", "acme\n"), ("old/z.txt", "")):
+        os.makedirs(os.path.dirname(str(leakrepo / p)), exist_ok=True)
+        (leakrepo / p).write_text(t)
+    git(leakrepo, "add", ".")
+    git(leakrepo, "commit", "-qm", "c", env=_env(HARNESS_LEAK_DENYLIST=os.devnull))
+    rules = tmp_path / "rules.json"
+    rules.write_text(json.dumps(RULES))
+    table = tmp_path / "table.tsv"
+    cli = [sys.executable, "-m", "harness", "split-classify", "--repo", str(leakrepo), "--rules", str(rules)]
+    p = subprocess.run(cli + ["--out", str(table)], capture_output=True, text=True, env=_env(), cwd=ROOT)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "docs/n.md\tpriv\t0 docs/**\t1\t" in table.read_text()
+    assert subprocess.run(cli + ["--check", str(table)], capture_output=True, text=True, env=_env(),
+                          cwd=ROOT).returncode == 0
+    table.write_text(table.read_text().replace("\tpriv\t", "\tpub\t"))
+    p = subprocess.run(cli + ["--check", str(table)], capture_output=True, text=True, env=_env(), cwd=ROOT)
+    assert p.returncode == 1 and "stale-table" in p.stdout

@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""PreToolUse(Bash): this repo's command gates, run on every Bash call an agent makes here.
+
+  1. hook bypass: --no-verify, hook-disabling env vars, -c core.hooksPath=..., git config core.hooksPath
+     (harness/gates/gatebypass.py; the allowed hooks directory is this repo's `githooks`);
+  2. swallowed exit codes: `git push ... | tail`, `pytest | head`, ... (harness/gates/pipeverdict.py).
+Exit 0 = allow, exit 2 + stderr = deny (all findings listed). Infrastructure fails open (unreadable
+payload, a check that cannot import or lex -> that check allows, trace on stderr); a verdict blocks.
+"""
+import json
+import os
+import sys
+
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+
+def _bypass(cmd: str) -> str:
+    from harness.gates import gatebypass as G  # noqa: PLC0415
+    found = G.hits(cmd, allowed_hooks_paths=("githooks",))
+    return G.describe(found) if found else ""
+
+
+def _pipes(cmd: str) -> str:
+    if "|" not in cmd:
+        return ""
+    from harness.gates import pipeverdict as P  # noqa: PLC0415
+    found = P.swallowed_rc(cmd)
+    return "This pipeline hides the exit code you need:\n" + P.describe(found) if found else ""
+
+
+CHECKS = (("gate-bypass", _bypass), ("pipe-verdict", _pipes))
+
+
+def main() -> int:
+    try:
+        data = json.loads(sys.stdin.read(4_000_000) or "{}")
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write("[bash-gate] unreadable payload (%s) -> allow\n" % e)
+        return 0
+    if not isinstance(data, dict) or data.get("tool_name") != "Bash":
+        return 0
+    cmd = (data.get("tool_input") or {}).get("command") or ""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return 0
+    sys.path.insert(0, _REPO)
+    denials = []
+    for name, fn in CHECKS:
+        try:
+            msg = fn(cmd)
+        except Exception as e:  # noqa: BLE001 - one broken check only disables itself
+            sys.stderr.write("[bash-gate] %s: %s: %s -> this check allows\n" % (name, type(e).__name__, e))
+            continue
+        if msg:
+            denials.append("[%s]\n%s" % (name, msg.rstrip("\n")))
+    if not denials:
+        return 0
+    sys.stderr.write("\n\n".join(denials) + "\n")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

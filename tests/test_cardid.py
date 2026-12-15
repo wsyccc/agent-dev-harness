@@ -1,6 +1,6 @@
 import pytest
 
-from harness import cardid
+from harness.core import cardid
 
 pytestmark = pytest.mark.guard
 

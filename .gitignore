@@ -3,3 +3,8 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+# local configuration (real values never get committed; see .env.example)
+.env
+*.egg-info/
+build/
+dist/

@@ -1,0 +1,10 @@
+#!/bin/sh
+# devtools/hooks/run - interpreter picker for this repo's Claude Code hooks (.claude/settings.json).
+# Uses the repo's .venv when present (same interpreter as the tests), else python3 (hooks are stdlib only).
+# If this cannot start (rc != 2), Claude Code treats it as a non-blocking error = the gate allows;
+# the hooks themselves fail open on internal errors with a trace line on stderr.
+here="$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd -P)" || here=""
+if [ -n "$here" ] && [ -x "$here/.venv/bin/python" ]; then
+  exec "$here/.venv/bin/python" "$@"
+fi
+exec python3 "$@"

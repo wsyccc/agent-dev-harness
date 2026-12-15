@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# pre-push: run the test suite on the tree being pushed; red => push blocked.
-# Install:  git config core.hooksPath githooks
+# pre-push: leak-scan the pushed content, check release tags, then run the test suite on the tree
+# being pushed; any of them red => push blocked. Logic: harness/prepush/run.py.
+# Install:  devtools/setup-dev   (sets core.hooksPath=githooks and builds .venv)
 #
 # There is no skip switch, on purpose. Slow / flaky / failing are all "fix it" signals.
 #
@@ -39,4 +40,4 @@ if [ "$("$PY" -c 'import sys, pytest; sys.stdout.write("ok")' 2>/dev/null)" != "
   exit 1
 fi
 
-printf '%s\n' "$REFS" | PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m harness.prepush.run
+printf '%s\n' "$REFS" | PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m harness.prepush.run "$@"

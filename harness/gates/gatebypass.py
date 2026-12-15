@@ -14,9 +14,12 @@ letter of every rule was respected; the intent was not. So the gate checks *inte
 2. env vars whose only purpose is disabling hooks or checks (``HUSKY=0``, ``SKIP=…`` for the
    pre-commit framework, ``LEFTHOOK=0`` …; extendable per repo);
 3. pointing the hooks directory elsewhere for this invocation: ``git -c core.hooksPath=…``,
-   ``--config-env=core.hooksPath=VAR``, ``GIT_CONFIG_PARAMETERS`` / ``GIT_CONFIG_KEY_<n>``.
+   ``--config-env=core.hooksPath=VAR``, ``GIT_CONFIG_PARAMETERS`` / ``GIT_CONFIG_KEY_<n>``;
+4. pointing it elsewhere *persistently*: ``git config [set] core.hooksPath <dir>`` with a value
+   that is not one of the repo's own hook directories (``allowed_hooks_paths``, default
+   ``githooks``), or ``--unset`` / ``unset`` of the key. Reading the key is fine.
 
-Only segments whose git sub-command is push/commit are judged: ``HUSKY=0 npm test`` is fine.
+Families 1-3 only judge segments whose git sub-command is push/commit: ``HUSKY=0 npm test`` is fine.
 
 Failure direction — *infrastructure fails open, judgement fails closed*:
 
@@ -33,7 +36,7 @@ available. There is deliberately **no** escape-hatch env var: an escape hatch be
 from __future__ import annotations
 
 import os
-from typing import Dict, List, Mapping, Optional
+from typing import Dict, List, Mapping, Optional, Sequence
 
 from . import shellsplit
 
@@ -107,8 +110,39 @@ def _hooks_path_in_top(top: List[str]) -> Optional[str]:
     return None
 
 
-def hits(cmd: str, *, extra_envs: Optional[Mapping[str, tuple]] = None) -> List[dict]:
-    """Every hook-disabling construct on a push/commit segment of ``cmd``.
+_CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--list", "-l", "get", "list"})
+_CONFIG_UNSETS = frozenset({"--unset", "--unset-all", "unset"})
+_CONFIG_VALUE_OPTS = frozenset({"-f", "--file", "--blob", "--type", "--default", "--comment", "--value"})
+
+
+def config_hooks_path(args: List[str], allowed: Sequence[str]) -> Optional[str]:
+    """``git config …`` arguments -> the offending token when they redirect / remove core.hooksPath."""
+    words, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a in _CONFIG_VALUE_OPTS:
+            i += 2
+            continue
+        words.append(a)
+        i += 1
+    keys = [j for j, w in enumerate(words) if w.lower() == HOOKS_PATH_KEY]
+    if not keys:
+        return None
+    if any(w in _CONFIG_READS for w in words):
+        return None
+    if any(w in _CONFIG_UNSETS for w in words):
+        return "unset core.hooksPath"
+    rest = [w for w in words[keys[0] + 1:] if not w.startswith("-")]
+    if not rest:
+        return None                                   # `git config core.hooksPath` = a read
+    value = rest[0].strip("'\"").rstrip("/")
+    return None if value in allowed else "core.hooksPath %s" % rest[0]
+
+
+def hits(cmd: str, *, extra_envs: Optional[Mapping[str, tuple]] = None,
+         allowed_hooks_paths: Sequence[str] = ("githooks",)) -> List[dict]:
+    """Every hook-disabling construct on a push/commit segment of ``cmd``, plus persistent
+    hooks-path changes on ``git config`` segments.
 
     Raises :class:`shellsplit.LexError` when the command cannot be lexed (callers fail open).
     """
@@ -125,6 +159,12 @@ def hits(cmd: str, *, extra_envs: Optional[Mapping[str, tuple]] = None) -> List[
                     exported[k] = v
             continue
         verb, top, args = git_subcommand(toks)
+        if verb == "config":
+            bad = config_hooks_path(args, allowed_hooks_paths)
+            if bad:
+                out.append({"kind": "hooks_path", "verb": verb, "token": bad,
+                            "disables": "all git hooks (hooks path redirected or removed)"})
+            continue
         if verb not in GATED_VERBS:
             continue
         for name, value in list(exported.items()) + list(env.items()):
@@ -145,7 +185,7 @@ def hits(cmd: str, *, extra_envs: Optional[Mapping[str, tuple]] = None) -> List[
 
 
 def describe(found: List[dict]) -> str:
-    lines = ["This command disables a git hook on %s. Hooks are never skipped here." %
+    lines = ["This command disables a git hook (%s). Hooks are never skipped here." %
              "/".join(sorted({h["verb"] for h in found}))]
     for h in found:
         extra = " (value not statically known - treated as disabling)" if h.get("uncertain") else ""

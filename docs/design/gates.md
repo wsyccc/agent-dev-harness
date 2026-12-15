@@ -1,0 +1,51 @@
+# gates — command gates, read gate, hook wrappers
+
+Gates are pure verdicts over what an agent is about to do; hooks are the thin IO that feeds them a
+Claude Code `PreToolUse` payload (stdin JSON; exit 0 = allow, exit 2 + stderr = deny).
+
+## 1. `gates/gatebypass.py` — never skip a git hook
+
+Families (details and the reasoning in the module docstring):
+
+1. `--no-verify` on push / commit, `git commit -n` (not `git push -n`, which is `--dry-run`);
+2. hook-disabling env vars on a push / commit (`HUSKY=0`, `SKIP=…`, `LEFTHOOK=0` …, also via
+   `export`; an unknowable value like `HUSKY=$X` counts as disabling);
+3. per-invocation hooks-path redirection (`-c core.hooksPath=…`, `--config-env`,
+   `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_KEY_<n>`);
+4. **persistent** redirection: `git config [set] core.hooksPath <dir>` where `<dir>` is not one of
+   `allowed_hooks_paths` (default `githooks`), and `--unset` / `unset` of the key. Reading the key
+   (`--get`, `get`, or the bare key) is allowed — `devtools/setup-dev` and humans check it.
+
+Lexing failure -> allow with a trace (a gate that deadlocks innocent commits is worse); a positive
+verdict always blocks; there is no escape hatch.
+
+## 2. `gates/pipeverdict.py` — exit codes that cannot be swallowed
+
+Three families keyed on where the verdict lives (`rc_only`, `tail_verdict`, `gates_next`); see the
+module docstring for the table and the allowed idioms (`| grep -q`, `| tee file`, `pipefail`).
+
+## 3. `gates/shellsplit.py`
+
+The conservative lexer both gates (and the read gate) share. Here-docs, `$( … )` contents,
+`{ …; }` groups and `case` are out of scope and raise `LexError`; callers fail open.
+
+## 4. `gates/readgate.py` — read before you write
+
+Generic logic; the repo supplies `wanted(rel) -> [docs]`. What counts as a read, the subagent
+transcript rule, the "only real tool calls" rule and the nested-worktree rule are in the module
+docstring. This repo wires it in `devtools/hooks/read_gate.py` with `devtools/lib/kb.py`
+(see `dev-gates.md`).
+
+Operational note: a Read issued in the **same parallel batch** of tool calls as the Write it is
+meant to unlock may not be in the transcript yet when the Write's hook runs. Read first, wait for
+the result, then write.
+
+## 5. Hook wrappers (`harness/hooks/`)
+
+`block_gate_bypass.py` and `require_pipe_verdict.py` are standalone hooks for any repo (wiring
+example: `harness/hooks/settings.example.json`). This repo's own wiring is the combined
+`devtools/hooks/bash_gate.py`.
+
+## Pitfalls
+
+(none yet)

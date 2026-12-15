@@ -1,0 +1,7 @@
+#!/bin/sh
+# pre-commit: leak-scan the staged changes (added lines + file names); a finding blocks the commit.
+# Logic: harness/leakguard/hook.py. No skip switch; never use --no-verify.
+REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "pre-commit: cannot locate repository -> blocked" >&2; exit 1; }
+PY="$REPO/.venv/bin/python3"
+[ -x "$PY" ] || PY="python3"
+PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -m harness.leakguard.hook pre-commit

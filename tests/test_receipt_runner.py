@@ -4,7 +4,7 @@ import pytest
 
 from harness.prepush import receipt as R
 from harness.prepush.run import parse_refs
-from harness.runner import chain as C
+from harness.models import chain as C
 
 # History: a -> b -> c -> d (linear)
 ORDER = ["a", "b", "c", "d"]

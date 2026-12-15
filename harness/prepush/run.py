@@ -1,7 +1,11 @@
-"""Pre-push test gate (called by ``githooks/pre-push`` with git's ref lines on stdin).
+"""Pre-push gate (called by ``githooks/pre-push`` with git's ref lines on stdin, remote name in argv).
 
+0. **Leak gate first** (:func:`harness.leakguard.hook.gate_push`): nothing is tested — let alone
+   pushed — while the pushed content contains a secret or a private term.
+   **Release tags** (``refs/tags/…``) are checked by :mod:`harness.prepush.release`.
 1. Parse the refs; deletions push no content and need no tests.
-2. Serialize with other pushes on this machine (one flock; waiting prints who/how long).
+2. Serialize with other pushes on this machine (one flock; waiting prints who/how long;
+   ``HARNESS_PREPUSH_LOCK_TIMEOUT_S``).
 3. Test **the tree being pushed** — if it is not the clean HEAD, check it out into a throwaway
    ``git worktree`` first. Testing the working copy instead of the pushed commit is how
    "it passed locally" ships a broken commit.
@@ -28,8 +32,11 @@ import tempfile
 import time
 from typing import List, Optional
 
-from .. import flockwait, starvation
+from ..core import config as C
+from ..core import flockwait
+from ..leakguard import hook as leakhook
 from . import receipt as R
+from . import release, starvation
 
 ZERO = "0" * 40
 DEFAULT_CONFIG = {
@@ -37,7 +44,6 @@ DEFAULT_CONFIG = {
     "guard": ["{python}", "-m", "pytest", "-q", "-m", "guard"],
     "cheap_globs": ["docs/*", "*.md"],
 }
-LOCK_TIMEOUT_S = 1800
 
 
 def git(*args: str, cwd: str) -> subprocess.CompletedProcess:
@@ -122,7 +128,13 @@ def test_one(repo: str, sha: str, cfg: dict, ledger: str) -> int:
     return rc
 
 
-def main() -> int:
+def _commit_of(repo: str, sha: str) -> str:
+    return git("rev-parse", sha + "^{commit}", cwd=repo).stdout.strip() or sha
+
+
+def main(argv=None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    remote = args[0] if args else ""
     refs = sys.stdin.read()
     repo = git("rev-parse", "--show-toplevel", cwd=os.getcwd()).stdout.strip()
     if not repo:
@@ -132,10 +144,21 @@ def main() -> int:
     if not shas:
         sys.stderr.write("pre-push: nothing with content is being pushed; no tests needed\n")
         return 0
+    rc = leakhook.gate_push(repo, refs, remote)
+    if rc != 0:
+        return rc
+    cfg = load_config(repo)
+    for line in refs.splitlines():
+        parts = line.split()
+        if len(parts) == 4 and parts[1] != ZERO and parts[2].startswith("refs/tags/"):
+            bad = release.check_tag(repo, parts[2], parts[1], remote=remote, cfg=cfg)
+            if bad:
+                sys.stderr.write("pre-push: release tag %s refused:\n  - %s\n" % (parts[2], "\n  - ".join(bad)))
+                return 1
+    shas = list(dict.fromkeys(_commit_of(repo, s) for s in shas))
     common = git("rev-parse", "--git-common-dir", cwd=repo).stdout.strip()
     common = common if os.path.isabs(common) else os.path.join(repo, common)
     ledger = os.path.join(common, "harness-receipts.jsonl")
-    cfg = load_config(repo)
     fd = os.open(os.path.join(common, "harness-prepush.lock"), os.O_RDWR | os.O_CREAT, 0o644)
     last = [0.0]
 
@@ -145,7 +168,7 @@ def main() -> int:
             sys.stderr.write("pre-push: waiting for another push's test run (%.0fs)\n" % waited)
 
     try:
-        flockwait.acquire(fd, timeout=LOCK_TIMEOUT_S, on_wait=on_wait)
+        flockwait.acquire(fd, timeout=C.load().int("HARNESS_PREPUSH_LOCK_TIMEOUT_S"), on_wait=on_wait)
         for sha in shas:
             rc = test_one(repo, sha, cfg, ledger)
             if rc != 0:

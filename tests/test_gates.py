@@ -37,6 +37,11 @@ def test_heredoc_is_a_lex_error():
     "git -C repo -c core.hooksPath=/tmp/none push",
     "git --config-env=core.hooksPath=EMPTY push",
     "GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_COUNT=1 git push",
+    "git config core.hooksPath /dev/null",          # persistent redirection
+    "git config --local core.hooksPath .git/hooks",
+    "git config --unset core.hooksPath",
+    "git config unset core.hooksPath",
+    "git -C repo config set core.hookspath elsewhere",
 ])
 def test_bypass_detected(cmd):
     assert gatebypass.hits(cmd), cmd
@@ -50,9 +55,19 @@ def test_bypass_detected(cmd):
     "HUSKY=1 git push",
     "git log " + NV,                              # not a gated verb
     "echo git push " + NV,
+    "git config core.hooksPath githooks",           # the repo's own hooks directory
+    "git config core.hooksPath",                    # a read
+    "git config --get core.hooksPath",
+    "git config get core.hooksPath",
+    "git config user.name Dev",
 ])
 def test_bypass_allowed(cmd):
     assert gatebypass.hits(cmd) == [], cmd
+
+
+def test_allowed_hooks_paths_is_configurable():
+    assert gatebypass.hits("git config core.hooksPath .husky", allowed_hooks_paths=(".husky",)) == []
+    assert gatebypass.hits("git config core.hooksPath githooks", allowed_hooks_paths=(".husky",))
 
 
 def test_describe_mentions_token():

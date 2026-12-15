@@ -1,0 +1,16 @@
+{
+  "_doc": "Rules for `python -m harness split-classify`. Keep the real file on the private side (it names private paths). First matching glob wins; every tracked file must match a rule and every rule must match a file.",
+  "categories": {
+    "public-core": "generic logic: can go public once configuration values move to env and comments are rewritten",
+    "plugin": "talks to a third-party tool: public engine + interface; private ids / fields / addresses go to private config",
+    "private-knowledge": "knowledge content: never public, kept together in one private place",
+    "company-only": "business-specific code: stays private, not turned into a plugin"
+  },
+  "rules": [
+    {"glob": "docs/incidents/**", "category": "private-knowledge", "why": "incident write-ups name people and systems"},
+    {"glob": "lib/tracker_client/**", "category": "plugin", "why": "tracker integration"},
+    {"glob": "lib/billing/**", "category": "company-only", "why": "business logic"},
+    {"glob": "lib/**", "category": "public-core", "why": "everything else under lib/ is generic"},
+    {"glob": "**", "category": "private-knowledge", "why": "catch-all: unknown files stay private until classified"}
+  ]
+}

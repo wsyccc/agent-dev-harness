@@ -5,8 +5,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from harness import atomicio, ratelimit, starvation, statestore
-from harness.tracker.local_json import LocalJsonTracker
+from harness.core import atomicio, ratelimit, statestore
+from harness.prepush import starvation
+from harness.plugins.tracker.local_json import LocalJsonTracker
 
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -123,3 +124,21 @@ def test_local_tracker_roundtrip(tmp_path):
         t.set_status("9", "done")
     with pytest.raises(ValueError):
         t.create("x", kind="chore")
+
+
+# ── pathglob ───────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("path,pattern,ok", [
+    ("lib/x.py", "lib/*.py", True),
+    ("lib/sub/x.py", "lib/*.py", False),          # the fnmatch trap
+    ("a/b", "a/**/b", True),
+    ("a/x/y/b", "a/**/b", True),
+    ("a/x/y", "a/**", True),
+    ("a", "a/**", False),
+    ("d/e/x.md", "**/*.md", True),
+    ("x.md", "**/*.md", True),
+    ("ab.py", "a?.py", True),
+    ("a/.py", "a?.py", False),
+])
+def test_pathglob_star_stays_in_its_segment(path, pattern, ok):
+    from harness.core import pathglob
+    assert pathglob.match(path, pattern) is ok
