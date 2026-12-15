@@ -17,7 +17,7 @@ import socket
 import subprocess
 import sys
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from ..leakguard import gitscan
 from . import holds as H
@@ -70,6 +70,50 @@ def first_parent_chain(repo: str, local_sha: str, remote_sha: str) -> List[str]:
     return p.stdout.split() if p.returncode == 0 else []
 
 
+PATCH_ID_MAX_COMMITS = 2000
+
+
+def _patch_id_lines(repo: str, rng: List[str]) -> Optional[Dict[str, str]]:
+    """``{patch id: commit}`` of the non-merge commits of a rev-list range; None = git failed."""
+    log = _git(repo, "log", "-p", "--no-merges", "--no-color", "--no-ext-diff",
+               "--max-count=%d" % PATCH_ID_MAX_COMMITS, "--format=commit %H", *rng)
+    if log.returncode != 0:
+        return None
+    if not log.stdout.strip():
+        return {}
+    pid = subprocess.run(["git", "patch-id", "--stable"], cwd=repo, input=log.stdout,
+                         capture_output=True, text=True)
+    if pid.returncode != 0:
+        return None
+    out: Dict[str, str] = {}
+    for line in pid.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            out[parts[0]] = parts[1]
+    return out
+
+
+def patch_ids(repo: str):
+    """The commits a ref update sends: ``remote..local``; for a new branch, ``local`` minus every
+    remote-tracking ref (the same estimate git uses for what is new)."""
+    def f(local_sha: str, remote_sha: str) -> Optional[Dict[str, str]]:
+        if remote_sha and not gitscan.is_zero(remote_sha):
+            if exists(repo)(remote_sha) is not True:
+                rng = [local_sha, "--not", "--remotes"]
+            else:
+                rng = ["%s..%s" % (remote_sha, local_sha)]
+        else:
+            rng = [local_sha, "--not", "--remotes"]
+        return _patch_id_lines(repo, rng)
+    return f
+
+
+def commit_patch_id(repo: str, sha: str) -> str:
+    """The patch id of one commit; ``""`` for merges, empty commits, or when git fails."""
+    ids = _patch_id_lines(repo, ["-1", sha])
+    return next(iter(ids), "") if ids else ""
+
+
 def gate(repo: str, refs_text: str, remote: str) -> int:
     """0 = no held commit leaves; 1 = blocked (held commit, unreadable ledger, cannot judge)."""
     try:
@@ -84,7 +128,7 @@ def gate(repo: str, refs_text: str, remote: str) -> int:
             return 0
         refs = [r for r in gitscan.parse_refs(refs_text) if not gitscan.is_zero(r[1])]
         anc = is_ancestor(repo)
-        result = H.decide(active, refs, exists=exists(repo), is_ancestor=anc)
+        result = H.decide(active, refs, exists=exists(repo), is_ancestor=anc, patch_ids=patch_ids(repo))
     except (OSError, ValueError, RuntimeError) as e:
         sys.stderr.write("pre-push: cannot check push holds (%s) -> blocked\n" % e)
         return 1
@@ -98,7 +142,8 @@ def gate(repo: str, refs_text: str, remote: str) -> int:
     if first:
         for local_ref, local_sha, remote_ref, remote_sha in refs:
             if local_ref == first[2]:
-                tip = H.safe_push_tip(first_parent_chain(repo, local_sha, remote_sha), active, anc)
+                cut = list(active) + list(result["rewritten"].values())
+                tip = H.safe_push_tip(first_parent_chain(repo, local_sha, remote_sha), cut, anc)
                 branch = remote_ref[len("refs/heads/"):] if remote_ref.startswith("refs/heads/") else remote_ref
                 break
     sys.stderr.write(H.render_block(result, safe_tip=tip, remote=remote, branch=branch) + "\n")
@@ -109,21 +154,27 @@ def _record(repo: str, op: str, rev: str, reason: str, by: str) -> int:
     if not H.reason_ok(reason):
         sys.stderr.write("hold %s: give a real reason (--reason, at least %d characters)\n" % (op, H.REASON_MIN_CHARS))
         return 2
-    p = _git(repo, "rev-parse", "--verify", rev + "^{commit}")
-    if p.returncode != 0:
-        sys.stderr.write("hold %s: %r is not a commit here\n" % (op, rev))
-        return 2
-    sha = p.stdout.strip()
     path = H.ledger_path(common_dir(repo))
     active = H.active_holds(H.parse_ledger(read_ledger(path))[0])
+    p = _git(repo, "rev-parse", "--verify", "--quiet", rev + "^{commit}")
+    sha = p.stdout.strip() if p.returncode == 0 else ""
     if op == H.OP_RELEASE and sha not in active:
-        sys.stderr.write("hold release: %s is not held\n" % sha[:12])
-        return 1
+        sha = H.resolve_held(rev, active) or ""          # the held commit may be gone (rewritten)
+        if not sha:
+            sys.stderr.write("hold release: %r is not held\n" % rev)
+            return 1
+    if not sha:
+        sys.stderr.write("hold %s: %r is not a commit here\n" % (op, rev))
+        return 2
     user = getpass.getuser()
-    subject = _git(repo, "log", "-1", "--format=%s", sha).stdout.strip()
+    subject = _git(repo, "log", "-1", "--format=%s", sha).stdout.strip() or active.get(sha, {}).get("subject", "")
+    patch_id = commit_patch_id(repo, sha) if op == H.OP_HOLD else ""
+    if op == H.OP_HOLD and not patch_id:
+        sys.stderr.write("hold add: %s has no patch id (merge or empty commit); the hold matches this sha "
+                         "only, not a rewritten copy of it\n" % sha[:12])
     append(path, H.make_record(op, sha, reason=reason, by=by or user, user=user, host=socket.gethostname(),
                                pid=os.getpid(), ts=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                               subject=subject))
+                               subject=subject, patch_id=patch_id))
     print("%s %s (%s)" % ("held" if op == H.OP_HOLD else "released", sha[:12], subject))
     return 0
 

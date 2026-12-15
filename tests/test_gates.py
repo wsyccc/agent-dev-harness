@@ -148,12 +148,33 @@ def test_not_swallowed(cmd):
     "while true; do HUSKY=0 git push; done",
     "bash -lc 'git push --no-verify'",
     "bash -l -c 'git push --no-verify'",
+    "bash -o pipefail -c 'git push --no-verify'",
+    "bash --rcfile /dev/null -c 'git push --no-verify'",
+    "bash -O extglob -c 'git commit -n -m x'",
+    "bash -eo pipefail -c 'git push --no-verify'",
+    "bash -c -o pipefail 'git push --no-verify'",
 ])
 def test_bypass_behind_reserved_words_and_bundled_shell_flags(cmd):
     assert gatebypass.hits(cmd)
+
+
+@pytest.mark.parametrize("cmd,hit", [
+    ("python -m harness push --no-verify origin HEAD:main", True),
+    (".venv/bin/python -m harness push --no-ver origin HEAD:main", True),
+    ("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp/x "
+     "python3 -m harness push origin HEAD:main", True),
+    ("HUSKY=0 python -m harness.prepush.testfirst origin HEAD:main", True),
+    ("python -m harness push origin HEAD:main", False),
+    ("python -m harness hold add HEAD --reason x --no-verify", False),
+    ("python -m pytest --no-verify", False),
+])
+def test_harness_push_is_judged_like_git_push(cmd, hit):
+    assert bool(gatebypass.hits(cmd)) is hit, cmd
 
 
 def test_shell_c_command_only_for_a_real_c_flag():
     assert gatebypass.shell_c_command(["bash", "script.sh", "-c"]) is None
     assert gatebypass.shell_c_command(["zsh", "-ec", "x"]) == "x"
     assert gatebypass.shell_c_command(["git", "-c", "x"]) is None
+    assert gatebypass.shell_c_command(["bash", "-o", "pipefail", "script.sh"]) is None
+    assert gatebypass.shell_c_command(["bash", "+O", "extglob", "-c", "y"]) == "y"

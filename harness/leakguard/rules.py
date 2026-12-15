@@ -87,8 +87,7 @@ RULES: Tuple[Rule, ...] = (
     _r("stripe-live-key", SECRET, r"\b[rs]k_live_[0-9A-Za-z]{16,}"),
     _r("jwt", SECRET, r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
     _r("webhook-url", SECRET,
-       r"https://(?:hooks\.slack\.com/services|discord(?:app)?\.com/api/webhooks)/[A-Za-z0-9/_-]{16,}"
-       r"|\bapi\.day\.app/[A-Za-z0-9]{10,}"),
+       r"https://(?:hooks\.slack\.com/services|discord(?:app)?\.com/api/webhooks)/[A-Za-z0-9/_-]{16,}"),
     # NAME = value where NAME ends in a credential word (GITHUB_TOKEN, MY_API_KEY, client_secret …):
     # a quoted value of 12+ chars, or an unquoted 16+ char token mixing letters and digits (so code
     # such as `token = make_token(x)` or `password = None` is not a finding).

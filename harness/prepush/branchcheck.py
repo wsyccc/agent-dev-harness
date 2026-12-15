@@ -1,10 +1,10 @@
 """Is the work tree on the branch an automated push is about to push? (pure verdict + thin IO)
 
-The incident: a watcher re-pushed "unpushed local work" of a registered ``(work tree, branch)``.
-It compared the remote branch's sha with the local ``HEAD`` — and never asked which branch ``HEAD``
-was on. The workspace had been reset to the protected main branch seconds after the registration,
-so "local differs from remote" was always true, and the re-push (``git push`` without a refspec =
-the *current* branch) targeted main. Every few minutes, for hours.
+The incident: an automated re-push loop pushed "unpushed local work" of a work tree's branch. It
+compared the remote branch's sha with the local ``HEAD`` — and never asked which branch ``HEAD`` was
+on. The work tree had been switched to the protected main branch in the meantime, so "local differs
+from remote" was always true, and the re-push (``git push`` without a refspec = the *current*
+branch) targeted main, again and again.
 
 Rule: before an automated push of branch ``B`` from a work tree, ``HEAD`` must be ``B`` itself.
 Anything else is structural, not a flake — do not push this round, tell a person:

@@ -78,6 +78,18 @@ def split_push_args(argv: Sequence[str]):
     return (pos[0] if pos else ""), pos[1:]
 
 
+def is_forced(argv: Sequence[str]) -> bool:
+    """A forced push (``-f`` alone or bundled, ``--force``, ``--force-with-lease…``,
+    ``--force-if-includes``, a ``+refspec``): the remote being ahead is then intended."""
+    for a in (str(x) for x in (argv or ())):
+        if a == "--force" or a.startswith("--force-with-lease") or a == "--force-if-includes":
+            return True
+        if len(a) > 1 and a[0] == "-" and a[1] != "-" and "f" in a[1:]:
+            return True
+    _remote, specs = split_push_args(argv)
+    return any(sp.startswith("+") for sp in specs)
+
+
 def source_rev(argv: Sequence[str]) -> str:
     """The local revision a push sends: the source side of a single refspec, else ``HEAD``.
     ``""`` = a pure deletion (``:branch``), nothing to test."""

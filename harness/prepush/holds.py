@@ -22,10 +22,17 @@ Anyone can hold, anyone can release, but a release is written down with a reason
 against well-meaning agents taking the wrong road, not against an adversary (any process that can
 push can also write the ledger).
 
+Rewritten history: ``commit --amend``, ``rebase``, ``pull --rebase`` and ``cherry-pick`` carry the
+held *change* under a new sha, which no ancestry test recognises. So a hold also records the
+change's ``git patch-id --stable``, and the gate compares it with the patch ids of the commits the
+push sends: the same change under another sha is blocked too, and the message names the new sha.
+What still escapes: the held change squashed or edited together with other changes (its patch id
+is gone) and merge commits (no patch id; such a hold is matched by sha only — ``hold add`` says so).
+
 Failure direction: closed. A ledger line that does not parse might be a hold -> the push is
-blocked until the line is fixed; a commit whose ancestry cannot be computed -> blocked. A held
-commit that no longer exists in the repository (history rewritten) cannot be pushed and is
-reported as stale, not blocking.
+blocked until the line is fixed; a commit whose ancestry or patch ids cannot be computed ->
+blocked. A held commit that no longer exists here and whose change is not in the push is reported
+as stale (release it), not blocking.
 """
 from __future__ import annotations
 
@@ -91,13 +98,26 @@ def history(records: Iterable[dict], sha_prefix: str = "") -> List[dict]:
 
 
 def make_record(op: str, sha: str, *, reason: str, by: str, user: str, host: str, pid: int, ts: str,
-                subject: str = "") -> dict:
-    """``by`` is free text; ``user`` / ``host`` / ``pid`` are always recorded next to it."""
+                subject: str = "", patch_id: str = "") -> dict:
+    """``by`` is free text; ``user`` / ``host`` / ``pid`` are always recorded next to it.
+    ``patch_id`` (holds only) recognises the change after a rewrite."""
     rec = {"op": op, "sha": sha, "ts": ts, "by": by, "user": user, "host": host, "pid": int(pid),
            "reason": (reason or "").strip()}
     if subject:
         rec["subject"] = subject
+    if patch_id:
+        rec["patch_id"] = patch_id
     return rec
+
+
+def resolve_held(rev: str, holds: Dict[str, dict]) -> Optional[str]:
+    """A full sha or a unique prefix (at least 7 characters) of an active hold, so a hold whose
+    commit no longer exists here can still be released. None = no unique match."""
+    r = (rev or "").strip().lower()
+    if len(r) < 7:
+        return None
+    found = [sha for sha in holds if sha.lower().startswith(r)]
+    return found[0] if len(found) == 1 else None
 
 
 def _zero(sha: str) -> bool:
@@ -120,34 +140,65 @@ def carried(hold_sha: str, local_sha: str, remote_sha: str, is_ancestor: IsAnces
     return True
 
 
+PatchIds = Callable[[str, str], Optional[Dict[str, str]]]   # (local, remote sha) -> {patch id: commit}
+
+
+def _rewritten(rec: dict, refs, patch_ids: Optional[PatchIds], cache: dict):
+    """``(local_ref, new_sha)`` when the held change travels under another sha; ``"unknown"`` when
+    the patch ids of some pushed range cannot be computed; None = not in the push."""
+    pid = (rec.get("patch_id") or "").strip()
+    if not pid or patch_ids is None:
+        return None
+    unknown = False
+    for local_ref, local_sha, _rref, remote_sha in refs:
+        key = (local_sha, remote_sha)
+        if key not in cache:
+            cache[key] = patch_ids(local_sha, remote_sha)
+        ids = cache[key]
+        if ids is None:
+            unknown = True
+        elif pid in ids:
+            return (local_ref, ids[pid])
+    return "unknown" if unknown else None
+
+
 def decide(holds: Dict[str, dict], refs: Sequence[Tuple[str, str, str, str]], *,
-           exists: Callable[[str], Optional[bool]], is_ancestor: IsAncestor) -> dict:
+           exists: Callable[[str], Optional[bool]], is_ancestor: IsAncestor,
+           patch_ids: Optional[PatchIds] = None) -> dict:
     """The one verdict. ``refs`` = git's pre-push lines ``(local_ref, local_sha, remote_ref,
     remote_sha)`` without deletions. ``exists(sha)`` -> is the commit in this repository (None =
-    cannot tell). Returns ``{"blocked": [(sha, rec, local_ref)], "stale": [(sha, rec)],
-    "undecidable": [(sha, why)]}``."""
-    blocked, stale, undecidable = [], [], []
+    cannot tell). ``patch_ids(local, remote)`` -> ``{patch id: commit}`` of the commits that range
+    sends (None = cannot compute); holds carrying a ``patch_id`` are also matched by it. Returns
+    ``{"blocked": [(sha, rec, local_ref)], "stale": [(sha, rec)], "undecidable": [(sha, why)],
+    "rewritten": {held sha: new sha}}``."""
+    blocked, stale, undecidable, rewritten = [], [], [], {}
+    cache: dict = {}
     for sha, rec in holds.items():
         ex = exists(sha)
         if ex is None:
             undecidable.append((sha, "cannot tell whether the commit exists in this repository"))
             continue
-        if not ex:
-            stale.append((sha, rec))
-            continue
         hit, unknown = None, False
-        for local_ref, local_sha, _rref, remote_sha in refs:
-            c = carried(sha, local_sha, remote_sha, is_ancestor)
-            if c is None:
-                unknown = True
-            elif c:
-                hit = (sha, rec, local_ref)
-                break
+        if ex:
+            for local_ref, local_sha, _rref, remote_sha in refs:
+                c = carried(sha, local_sha, remote_sha, is_ancestor)
+                if c is None:
+                    unknown = True
+                elif c:
+                    hit = (sha, rec, local_ref)
+                    break
         if hit:
             blocked.append(hit)
-        elif unknown:
+            continue
+        rw = _rewritten(rec, refs, patch_ids, cache)
+        if isinstance(rw, tuple):
+            blocked.append((sha, rec, rw[0]))
+            rewritten[sha] = rw[1]
+        elif unknown or rw == "unknown":
             undecidable.append((sha, "cannot compute whether the pushed commits contain it"))
-    return {"blocked": blocked, "stale": stale, "undecidable": undecidable}
+        elif not ex:
+            stale.append((sha, rec))
+    return {"blocked": blocked, "stale": stale, "undecidable": undecidable, "rewritten": rewritten}
 
 
 def first_carrier(chain: Sequence[str], hold_sha: str, is_ancestor: IsAncestor) -> Optional[int]:
@@ -183,9 +234,13 @@ def safe_push_tip(chain: Sequence[str], hold_shas: Iterable[str], is_ancestor: I
 
 def render_block(result: dict, *, safe_tip: Optional[str], remote: str, branch: str) -> str:
     lines = ["pre-push: this push contains held commit(s) -> blocked"]
+    rewritten = result.get("rewritten") or {}
     for sha, rec, local_ref in result["blocked"]:
         lines.append("  - %s (in %s) held by %s at %s: %s" % (sha[:12], local_ref, rec.get("by") or rec.get("user"),
                                                              rec.get("ts", "?"), rec.get("reason", "")))
+        if sha in rewritten:
+            lines.append("    the same change is pushed as %s (history rewritten); release the old hold and, if"
+                         " it still applies, hold %s" % (rewritten[sha][:12], rewritten[sha][:12]))
     for sha, why in result["undecidable"]:
         lines.append("  - %s: %s (cannot judge = do not push)" % (sha[:12], why))
     lines.append("Ways out:")

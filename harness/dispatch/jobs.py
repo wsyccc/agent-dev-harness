@@ -39,12 +39,15 @@ from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
 from ..core import config as C
+from ..pods import proctree
 from . import busy as B
 from . import session as S
 from . import watchdog as W
 
 MAX_REPAIRS = 2
-VERIFIED, NO_CHANGE, UNVERIFIED = "verified", "no_change", "unverified"
+VERIFIED, NO_CHANGE, UNVERIFIED, CRASHED = "verified", "no_change", "unverified", "crashed"
+CANNOT_READ = "cannot read the worktree state"
+RC_TIMEOUT, RC_SPAWN_FAILED = 124, 127
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -121,7 +124,7 @@ def verdict(*, dirty: Optional[bool], branch_now: Optional[str], branch: str, co
     """-> (result, problems). ``None`` inputs = could not be read (a problem, never a pass)."""
     problems = []
     if dirty is None or commits is None or branch_now is None:
-        problems.append("cannot read the worktree state")
+        problems.append(CANNOT_READ)
     if dirty:
         problems.append("the worktree has uncommitted changes")
     if branch_now is not None and branch_now != branch:
@@ -183,18 +186,28 @@ class JobIO:
                        own_idle_s=(time.time() - c.own_ended_at) if c.own_ended_at else None, names=self.names)
 
     def _run(self, argv: List[str]) -> int:
+        """One turn in its own process group; a turn that times out is stopped with its whole tree
+        (its tests and git commands must not keep writing into the work tree)."""
         n = len([f for f in os.listdir(self.d) if f.startswith("run-")])
         out = os.path.join(self.d, "run-%03d.json" % n)
         try:
             with open(out, "w", encoding="utf-8") as fh:
-                p = subprocess.run(argv, cwd=self.job["worktree"], stdout=fh, stderr=subprocess.STDOUT,
-                                   stdin=subprocess.DEVNULL, timeout=self.cfg.int("HARNESS_AGENT_TIMEOUT_S"))
-            return p.returncode
-        except subprocess.TimeoutExpired:
-            return 124
+                p = subprocess.Popen(argv, cwd=self.job["worktree"], stdout=fh, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.DEVNULL, start_new_session=True)
+                try:
+                    return p.wait(timeout=self.cfg.int("HARNESS_AGENT_TIMEOUT_S"))
+                except subprocess.TimeoutExpired:
+                    res = proctree.kill_tree([p.pid], grace_s=self.cfg.float("HARNESS_KILL_GRACE_S"))
+                    self.log("turn_timeout", pid=p.pid, killed=res["targets"], survivors=res["survivors"],
+                             note=res["note"])
+                    try:
+                        p.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    return RC_TIMEOUT
         except OSError as e:
             self.log("spawn_failed", error=str(e))
-            return 127
+            return RC_SPAWN_FAILED
 
     def extra_args(self) -> List[str]:
         return shlex.split(self.cfg.str("HARNESS_DISPATCH_CLAUDE_ARGS"))
@@ -229,7 +242,10 @@ class JobIO:
 def limits(cfg: C.Config) -> W.Limits:
     nudge = cfg.float("HARNESS_WATCH_NUDGE_IDLE_S")
     return W.Limits(poll_s=cfg.float("HARNESS_WATCH_POLL_S"), nudge_idle_s=nudge,
-                    own_nudge_s=min(W.Limits.own_nudge_s, nudge), max_rounds=cfg.int("HARNESS_WATCH_MAX_ROUNDS"))
+                    own_nudge_s=min(W.Limits.own_nudge_s, nudge), max_rounds=cfg.int("HARNESS_WATCH_MAX_ROUNDS"),
+                    no_transcript_max_s=cfg.float("HARNESS_WATCH_NO_TRANSCRIPT_S"),
+                    max_busy_s=cfg.float("HARNESS_WATCH_MAX_BUSY_S"),
+                    max_limited_s=cfg.float("HARNESS_WATCH_MAX_LIMITED_S"))
 
 
 def last_report(io: JobIO) -> str:
@@ -243,11 +259,47 @@ def last_report(io: JobIO) -> str:
 
 
 def drive(cfg: C.Config, jid: str, io: Optional[JobIO] = None) -> dict:
-    """The driver: first turn, watchdog, verification, outcome. Returns the outcome."""
+    """The driver: first turn, watchdog, verification, outcome. Returns the outcome. A crash still
+    writes an outcome (``crashed``, with the traceback tail) and runs the notify command: an
+    unattended job must never end in silence."""
     job = load_job(cfg, jid)
     io = io or JobIO(cfg, job)
     d = io.d
     dog = W.Watchdog(io, resume_prompt(jid), lim=limits(cfg))
+    mk = None
+    try:
+        result, reason, problems, commits = _watch_and_verify(cfg, job, io, dog)
+        mk = read_marker(d)
+    except Exception:                                     # noqa: BLE001 - reported, never swallowed
+        import traceback
+        result, reason, commits = CRASHED, "the driver crashed", 0
+        problems = [traceback.format_exc()[-2000:]]
+        io.log("crashed", error=problems[0][-300:])
+    outcome = {"id": jid, "result": result, "reason": reason, "problems": problems, "commits": commits,
+               "branch": job["branch"], "worktree": job["worktree"], "marker": mk[1] if mk else "",
+               "rounds": dog.c.rounds, "report": _safe_report(io)[-8000:],
+               "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    with open(os.path.join(d, "outcome.json"), "w", encoding="utf-8") as f:
+        json.dump(outcome, f, indent=2, ensure_ascii=False)
+    io.log("outcome", result=result, problems=problems, commits=commits)
+    notify = shlex.split(cfg.str("HARNESS_DISPATCH_NOTIFY_CMD"))
+    if notify:
+        try:
+            subprocess.run(notify + [os.path.join(d, "outcome.json")], timeout=120, capture_output=True)
+        except (OSError, subprocess.SubprocessError) as e:
+            io.log("notify_failed", error=str(e))
+    return outcome
+
+
+def _safe_report(io) -> str:
+    try:
+        return last_report(io)
+    except Exception:                                     # noqa: BLE001 - the outcome matters more
+        return ""
+
+
+def _watch_and_verify(cfg: C.Config, job: dict, io, dog: W.Watchdog):
+    jid, d = job["id"], io.d
     if not job.get("started"):
         with open(os.path.join(d, "task.md"), encoding="utf-8") as f:
             prompt = f.read() + finish_instructions(jid, job["worktree"], job["branch"])
@@ -255,8 +307,12 @@ def drive(cfg: C.Config, jid: str, io: Optional[JobIO] = None) -> dict:
         save_job(cfg, job)
         io.log("first_turn", agent=job.get("agent") or "")
         rc = io.first_turn(prompt)
-        dog.c.own_ended_at, dog.c.own_last_uuid = io.wall(), io.state()[0].uuid   # the driver's own turn
+        st, path = io.state()
+        dog.c.own_ended_at, dog.c.own_last_uuid = io.wall(), st.uuid       # the driver's own turn
         io.log("first_turn_end", rc=rc)
+        if rc in (RC_TIMEOUT, RC_SPAWN_FAILED) and path is None and not read_marker(d):
+            write_marker(d, W.BLOCKED, "the first turn %s and left no transcript (rc=%d); see the run-*.json "
+                         "files of the job" % ("timed out" if rc == RC_TIMEOUT else "could not start", rc))
     kick_file = os.path.join(d, "kick")
     if os.path.exists(kick_file):
         with open(kick_file, encoding="utf-8") as f:
@@ -270,26 +326,13 @@ def drive(cfg: C.Config, jid: str, io: Optional[JobIO] = None) -> dict:
             result, problems, commits = (mk[0] if mk else "stopped"), [], 0
             break
         result, problems, commits = inspect_worktree(job)
-        if result != UNVERIFIED or repairs >= MAX_REPAIRS:
-            break
+        if result != UNVERIFIED or repairs >= MAX_REPAIRS or CANNOT_READ in problems:
+            break                                     # a state nobody can read is not the session's to repair
         repairs += 1
         os.remove(os.path.join(d, W.DONE))
         dog.kick = "repair: you ran done, but %s. Fix that, then run done again." % "; ".join(problems)
         io.log("repair", round=repairs, problems=problems)
-    outcome = {"id": jid, "result": result, "reason": reason, "problems": problems, "commits": commits,
-               "branch": job["branch"], "worktree": job["worktree"], "marker": mk[1] if mk else "",
-               "rounds": dog.c.rounds, "report": last_report(io)[-8000:],
-               "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-    with open(os.path.join(d, "outcome.json"), "w", encoding="utf-8") as f:
-        json.dump(outcome, f, indent=2, ensure_ascii=False)
-    io.log("outcome", result=result, problems=problems, commits=commits)
-    notify = shlex.split(cfg.str("HARNESS_DISPATCH_NOTIFY_CMD"))
-    if notify:
-        try:
-            subprocess.run(notify + [os.path.join(d, "outcome.json")], timeout=120, capture_output=True)
-        except (OSError, subprocess.SubprocessError) as e:
-            io.log("notify_failed", error=str(e))
-    return outcome
+    return result, reason, problems, commits
 
 
 # ── commands ─────────────────────────────────────────────────────────────────────────────────
@@ -328,6 +371,21 @@ def spawn_driver(cfg: C.Config, jid: str) -> int:
     p = subprocess.Popen([sys.executable, "-m", "harness", "dispatch", "run", "--id", jid], cwd=_ROOT, stdout=log,
                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
     return p.pid
+
+
+def driver_running(d: str) -> bool:
+    """Does a driver hold this job's ``driver.lock``?"""
+    try:
+        fh = open(os.path.join(d, "driver.lock"), "a")
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        fh.close()                                    # closing releases a lock we took
+    return False
 
 
 def cmd_run(cfg: C.Config, jid: str) -> int:
@@ -420,9 +478,14 @@ def main(argv=None) -> int:
             return 0
         if a.op == "stop":
             write_marker(d, W.STOPPED, "stopped by a person")
-            print("stopped %s (the watchdog exits at its next tick; the worktree stays)" % a.id)
+            print("stopped %s: the watchdog exits at its next tick, after a turn that is already running "
+                  "(up to HARNESS_AGENT_TIMEOUT_S); the worktree stays" % a.id)
             return 0
         if a.op == "resume":
+            if driver_running(d):
+                sys.stderr.write("a driver is still running for %s (it is watching the session); nothing to "
+                                 "resume. To change course: dispatch stop, wait for it to exit, then resume.\n" % a.id)
+                return 1
             clear_markers(d)
             with open(os.path.join(d, "kick"), "w", encoding="utf-8") as f:
                 f.write(a.note or "resumed by a person")

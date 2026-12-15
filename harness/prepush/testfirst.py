@@ -16,7 +16,13 @@ remote's idle timeout gets the connection closed under it: green tests, rc 141, 
 5. on failure, classify it; a remote hang-up is retried once (the receipt makes the retry quick);
    other failures get the matching next step and git's rejection lines replayed.
 
-This adds no way to skip anything: the hook still decides and runs everything it always runs.
+Before any test runs it also checks the push holds (``prepush/holdcli.py``) for the refs it is
+about to send: a held commit refuses the push anyway, so finding out after a full run wastes it.
+A forced push skips step 2 (the remote being ahead is then intended).
+
+This adds no way to skip anything: arguments that would skip the hook (``--no-verify`` and its
+prefixes) are refused, and the hook still decides and runs everything it always runs. The bash
+gate judges ``python -m harness push …`` like ``git push …`` (``gates/gatebypass.py``).
 """
 from __future__ import annotations
 
@@ -25,6 +31,8 @@ import subprocess
 import sys
 from typing import List
 
+from ..gates import gatebypass
+from . import holdcli as HC
 from . import pushfailure as F
 from . import receipt as R
 from . import run as RUN
@@ -33,7 +41,8 @@ USAGE = """usage: python -m harness push [git push arguments]
 
 Runs the full test suite before git connects (when the hook would run it), records the receipt,
 then runs `git push` with your arguments; the pre-push hook then only needs the guard suite.
-Exit codes: git's, or 1 when the tests are red / the remote has moved ahead (nothing pushed).
+Exit codes: git's; 1 when the tests are red, a commit is held, or the remote has moved ahead
+(nothing pushed); 2 for arguments that would skip the hook (--no-verify).
 """
 
 
@@ -41,16 +50,29 @@ def _git(repo: str, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
 
 
+LS_REMOTE_TIMEOUT_S = 60          # a dead remote must not hang the push before any test runs
+ZERO = "0" * 40
+
+
 def _remote_tip(repo: str, remote: str, branch: str):
     if not remote or not branch:
         return None
-    p = _git(repo, "ls-remote", remote, "refs/heads/" + branch)
+    try:
+        p = subprocess.run(["git", "ls-remote", remote, "refs/heads/" + branch], cwd=repo,
+                           capture_output=True, text=True, timeout=LS_REMOTE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return None
     if p.returncode != 0:
         return None
     return p.stdout.split()[0] if p.stdout.strip() else ""
 
 
 def push(repo: str, args: List[str]) -> int:
+    skip = [a for a in args if gatebypass.is_no_verify("push", a)]
+    if skip:
+        sys.stderr.write("push: %s would skip the pre-push hook; refused (fix what the hook reports "
+                         "instead)\n" % " ".join(skip))
+        return 2
     rev = F.source_rev(args)
     remote, _ = F.split_push_args(args)
     current = _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
@@ -58,9 +80,14 @@ def push(repo: str, args: List[str]) -> int:
     sha = _git(repo, "rev-parse", "--verify", "--quiet", rev + "^{commit}").stdout.strip() if rev else ""
     if sha:
         tip = _remote_tip(repo, remote or "origin", branch)
+        refs = "%s %s refs/heads/%s %s\n" % (rev, sha, branch or "HEAD", tip or ZERO)
+        if HC.gate(repo, refs, remote or "origin") != 0:
+            sys.stderr.write("push: held commit(s) in this push; no tests were run and nothing was pushed.\n")
+            return 1
         anc = RUN._is_ancestor(repo)
         have = (lambda s: _git(repo, "cat-file", "-e", s).returncode == 0)
-        if F.remote_verdict(tip, sha, have_object=have, is_ancestor=anc) == F.REMOTE_AHEAD:
+        if not F.is_forced(args) and \
+                F.remote_verdict(tip, sha, have_object=have, is_ancestor=anc) == F.REMOTE_AHEAD:
             sys.stderr.write("push: %s/%s has moved past %s (to %s) - this push would be rejected, so no "
                              "tests were run and nothing was pushed.\n  %s\n"
                              % (remote or "origin", branch, sha[:12], (tip or "")[:12],

@@ -7,7 +7,8 @@
    leave with somebody else's push.
 1. Parse the refs (a line that does not parse blocks); deletions push no content and need no tests.
    Release tags are checked against the push URL git hands the hook, not the fetch URL.
-2. Serialize with other pushes on this machine (one flock; waiting prints who/how long;
+2. Serialize with other pushes of this repository (one flock in the git common dir, shared by its
+   linked worktrees; waiting prints who/how long;
    ``HARNESS_PREPUSH_LOCK_TIMEOUT_S``).
 3. Test **the tree being pushed** — if it is not the clean HEAD, check it out into a throwaway
    ``git worktree`` first (``<tmp>/prepush-<pid>-…/tree``; a killed hook's leftovers are reaped by

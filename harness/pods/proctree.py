@@ -2,8 +2,8 @@
 
 The incident: an agent in a pod wanted to stop a test run and killed by parent pid
 (``pkill -P <pid>``). That reached only the *direct* children, the test runner's main processes;
-their forked workers (grandchildren) got no signal, were adopted by init and kept running — over a
-dozen orphans of more than a gigabyte each on a 16 GB machine. One of the two parent pids belonged
+their forked workers (grandchildren) got no signal, were adopted by init and kept running — a dozen
+orphans holding memory until the machine ran short. One of the two parent pids belonged
 to another agent's test run in the same pod, so that was killed too. Choosing by pid picked the
 right *identity*, but only one *node*; what has to stop is a tree.
 

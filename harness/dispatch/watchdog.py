@@ -10,11 +10,16 @@ the pure :func:`decide` what to do:
 situation                  action                                                       bound
 ========================= ============================================================ ==============
 finish marker written      exit with it (``done: …`` / ``blocked: …`` / ``stopped``)
-someone else runs it       only watch (two writers of one transcript = corruption)
+someone else runs it       only watch (two writers of one transcript = corruption);     time
+                           blocked after ``max_busy_s`` (nobody would hear otherwise)
 cannot tell who runs it    only watch; give up (blocked) after ``unknown_max_s``         time
+no transcript / empty one  poll; blocked after ``no_transcript_max_s`` (the first turn    time
+                           never started, or the config directory is not the one the
+                           sessions write to)
 a kick is queued           resume now (a repair round, a person's "resume")
-LIMITED                    sleep until the reset (+buffer; ``core.ratelimit.next_wait_s``,  6 h ceiling
-                           backoff when the announced reset already passed), resume
+LIMITED                    sleep until the reset (+buffer; ``core.ratelimit.next_wait_s``,  6 h per wait,
+                           backoff when the announced reset already passed), resume;    ``max_limited_s``
+                           blocked once the waits add up to ``max_limited_s``           in total
 TRANSIENT                  short backoff ladder, resume
 AUTH / FATAL               blocked (waiting cannot fix it / resuming makes it worse)
 ENDED, idle                nudge (resume with a "finish or block" prompt); quickly when
@@ -22,8 +27,10 @@ ENDED, idle                nudge (resume with a "finish or block" prompt); quick
 ACTIVE, idle very long     nudge (the process may have died mid-tool); long threshold
 ========================= ============================================================ ==============
 
-Bounds: every resume except one after a usage limit counts toward ``max_rounds``; ``no_progress_max`` resumes in a row that leave
-the transcript unchanged end in ``blocked``. Waits sleep in wall-clock chunks (a laptop that slept
+Bounds: every resume except one after a usage limit counts toward ``max_rounds``; ``no_progress_max``
+resumes in a row that leave the transcript unchanged end in ``blocked``; every kind of waiting has
+a time bound (table) — no state polls or sleeps forever, and ``blocked`` is what reaches a person
+(the dispatch notify command). Waits sleep in wall-clock chunks (a laptop that slept
 does not oversleep a whole chunk) and are cut short when the finish marker appears or the
 transcript moves (someone resumed by hand: the watchdog's resume is dropped, it goes back to
 watching). While waiting it sends no request: the reset time comes from the transcript, it is not
@@ -58,6 +65,9 @@ class Limits:
     active_factor: float = 3            # ACTIVE: max(nudge_idle_s * factor, active_min_s)
     active_min_s: float = 3600
     unknown_max_s: float = 1800
+    max_busy_s: float = 21600           # another process runs the session/worktree this long -> blocked
+    no_transcript_max_s: float = 1800   # no transcript (or an empty one) this long -> blocked
+    max_limited_s: float = 172800       # usage-limit waits adding up to this -> blocked
     transient_wait_s: Tuple[int, ...] = (120, 300, 900, 1800)
     no_progress_max: int = 3
     max_rounds: int = 30
@@ -70,6 +80,9 @@ class Counters:
     transient_n: int = 0
     backoff_n: int = 0
     unknown_since: Optional[float] = None
+    busy_since: Optional[float] = None        # monotonic: first tick of the current BUSY stretch
+    quiet_since: Optional[float] = None       # monotonic: first tick without a (non-empty) transcript
+    limited_wait_s: float = 0.0               # usage-limit waits since the last real progress
     own_last_uuid: str = ""
     own_ended_at: Optional[float] = None      # wall time the watchdog's last turn ended
 
@@ -91,17 +104,29 @@ def decide(*, marker: Optional[Tuple[str, str]], occ: B.Occupancy, have_transcri
     if marker:
         return Action(EXIT, "%s: %s" % marker if marker[1] else marker[0])
     if occ.state == B.BUSY:
+        if c.busy_since is not None and mono - c.busy_since >= lim.max_busy_s:
+            return Action(BLOCK, "another process has run this session or work tree for %dmin without a "
+                                 "finish marker (%s); check it, then resume the job"
+                          % (int((mono - c.busy_since) // 60), occ.why()))
         return Action(POLL, "busy: " + occ.why())
     if occ.state == B.UNKNOWN:
         if c.unknown_since is not None and mono - c.unknown_since >= lim.unknown_max_s:
             return Action(BLOCK, "could not tell for %ds whether another process runs this session (%s); "
                                  "not resuming blind" % (int(mono - c.unknown_since), occ.why()))
         return Action(POLL, "unknown: " + occ.why())
+    if (not have_transcript or st.state == S.EMPTY) and c.quiet_since is not None \
+            and mono - c.quiet_since >= lim.no_transcript_max_s:
+        return Action(BLOCK, "no session transcript for %dmin: the first turn did not start, or the "
+                             "sessions write somewhere else than HARNESS_CLAUDE_CONFIG_DIR"
+                      % int((mono - c.quiet_since) // 60))
     if not have_transcript:
         return Action(POLL, "no transcript yet")
     if kick:
         return Action(RESUME, kick)
     if st.state == S.LIMITED:
+        if c.limited_wait_s >= lim.max_limited_s:
+            return Action(BLOCK, "the usage limit has not lifted after %dh of waiting: %s"
+                          % (int(c.limited_wait_s // 3600), st.detail))
         ahead = (st.resets_at - now).total_seconds() if st.resets_at else None
         wait, nxt = ratelimit.next_wait_s(ahead, c.backoff_n)
         return Action(SLEEP_RESUME, "usage limit", until=now + timedelta(seconds=wait), backoff_n=nxt, counts=False)
@@ -120,6 +145,13 @@ def decide(*, marker: Optional[Tuple[str, str]], occ: B.Occupancy, have_transcri
     if st.state == S.ACTIVE and idle_s >= max(lim.nudge_idle_s * lim.active_factor, lim.active_min_s):
         return Action(RESUME, "no activity for %dmin" % int(idle_s // 60))
     return Action(POLL, st.state)
+
+
+def _since(prev: Optional[float], cond: bool, now: float) -> Optional[float]:
+    """Start of the current stretch in which ``cond`` holds (None when it does not hold now)."""
+    if not cond:
+        return None
+    return prev if prev is not None else now
 
 
 class WatchIO(Protocol):
@@ -150,14 +182,14 @@ class Watchdog:
         """One tick. None = keep going; a string = exit reason."""
         mk = self.io.marker()
         occ = B.Occupancy(B.FREE) if mk else self.io.occupancy(self.c)
-        if occ.state == B.UNKNOWN:
-            self.c.unknown_since = self.c.unknown_since if self.c.unknown_since is not None else self.io.mono()
-        else:
-            self.c.unknown_since = None
+        mono = self.io.mono()
+        self.c.unknown_since = _since(self.c.unknown_since, occ.state == B.UNKNOWN, mono)
+        self.c.busy_since = _since(self.c.busy_since, occ.state == B.BUSY, mono)
         st, path = self.io.state()
+        self.c.quiet_since = _since(self.c.quiet_since, occ.state == B.FREE and (path is None or st.state == S.EMPTY), mono)
         idle = self.io.idle_s(path) if path else 0.0
         a = decide(marker=mk, occ=occ, have_transcript=path is not None, st=st, idle_s=idle, kick=self.kick,
-                   c=self.c, now=self.io.now(), mono=self.io.mono(), lim=self.lim)
+                   c=self.c, now=self.io.now(), mono=mono, lim=self.lim)
         if a.kind == EXIT:
             return a.reason
         if a.kind == POLL:
@@ -170,6 +202,8 @@ class Watchdog:
                 self.c.backoff_n = a.backoff_n
             if a.transient_n is not None:
                 self.c.transient_n = a.transient_n
+            if not a.counts:
+                self.c.limited_wait_s += max(0.0, (a.until - self.io.now()).total_seconds())
             self.io.log("wait", reason=a.reason, until=a.until.isoformat(timespec="seconds"), detail=st.detail[:200])
             how = self.sleep_until(a.until, st.uuid)
             if how != "ok":
@@ -221,6 +255,7 @@ class Watchdog:
             self.c.transient_n = 0
         if after.state != S.LIMITED:
             self.c.backoff_n = 0
+            self.c.limited_wait_s = 0.0
         return None
 
     def run(self) -> str:

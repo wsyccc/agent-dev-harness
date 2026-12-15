@@ -105,8 +105,10 @@ KEYS: Tuple[Key, ...] = (
         "sdk-cli", env_only=True),
     Key("HARNESS_CLAUDE_CONFIG_DIR", "~/.claude",
         "Claude Code configuration directory the dispatched sessions use; their transcripts are read "
-        "from `<dir>/projects/*/<session id>.jsonl`.",
-        "~/.claude"),
+        "from `<dir>/projects/*/<session id>.jsonl`. Must be the directory Claude Code really writes "
+        "to (its own CLAUDE_CONFIG_DIR, when set): a wrong one = no transcript = the job ends blocked "
+        "after HARNESS_WATCH_NO_TRANSCRIPT_S.",
+        "~/.claude", kind="path"),
     Key("HARNESS_DISPATCH_DIR", "~/.cache/agent-dev-harness/dispatch",
         "State directory of `python -m harness dispatch` jobs (task, markers, events, outcome).",
         "~/.cache/agent-dev-harness/dispatch", kind="path"),
@@ -134,6 +136,18 @@ KEYS: Tuple[Key, ...] = (
         "Resume rounds a watchdog may start for one job before it marks the job blocked (resumes "
         "after a usage limit do not count).",
         "30", kind="int"),
+    Key("HARNESS_WATCH_NO_TRANSCRIPT_S", "1800",
+        "Seconds a dispatch job may have no (or an empty) session transcript before the watchdog marks "
+        "it blocked.",
+        "1800", kind="float"),
+    Key("HARNESS_WATCH_MAX_BUSY_S", "21600",
+        "Seconds another process may run a dispatch job's session or work tree, with no finish marker, "
+        "before the watchdog stops waiting and marks the job blocked.",
+        "21600", kind="float"),
+    Key("HARNESS_WATCH_MAX_LIMITED_S", "172800",
+        "Total seconds a dispatch job may wait on usage limits (without progress in between) before the "
+        "watchdog marks it blocked.",
+        "172800", kind="float"),
     Key("HARNESS_MODEL_COOLDOWN_S", "1800",
         "Cooldown applied to a rate-limited engine in the model-call chain when it gives no "
         "retry-after.",

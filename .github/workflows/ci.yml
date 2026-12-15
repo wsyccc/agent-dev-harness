@@ -14,7 +14,8 @@ jobs:
         with:
           fetch-depth: 0
       - name: gitleaks (secrets in the full history)
-        # pinned by commit SHA (= v2): a moved tag cannot change what CI runs
+        # pinned by SHA: the v2 tag object (it points at commit ff98106e, v2.3.9). An object id
+        # covers its target, so a moved tag cannot change what CI runs.
         uses: gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc  # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

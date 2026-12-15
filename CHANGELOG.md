@@ -53,20 +53,26 @@ blocking, stricter `__version__` parsing for release tags).
   vendor's bot-webhook path) are gone — a public rule naming a vendor tells everyone which tools a
   deployment uses. **Callers who relied on them add those shapes to their private denylist as
   `re:` entries** (template: `examples/private/leak-denylist.txt`). The `chat-id` category is gone.
-- **CI** pins the gitleaks action by commit SHA (the `v2` release).
+- **CI** pins the gitleaks action by SHA (the object id of its `v2` tag, commit `ff98106e`, v2.3.9).
 - **Gates** also see commands behind reserved words (`if …; then git push --no-verify`,
-  `{ …; }`, `!`) and `sh|bash|zsh` with bundled flags (`bash -lc '…'`).
+  `{ …; }`, `!`), `sh|bash|zsh` with bundled flags and value-taking options (`bash -lc '…'`,
+  `bash -o pipefail -c '…'`), and judge `python -m harness push …` like `git push …`.
+- **Leak gate**: one more single-vendor URL shape (a push-notification service) moved from the
+  built-in webhook rule to the private denylist; Slack / Discord webhook shapes stay built in.
 - **Fixes**: a built-in plugin name with surrounding spaces is constructed like the built-in
   (it resolved to it but was called like a third-party factory); a release tag is refused when a
   later statement changes `__version__` (`+=`, annotations).
 - **New gates**: `harness.gates.sharedtree` + hook `block_shared_tree.py` (no `git stash`, `git add
-  -A` / `.`, `git commit -a` in a work tree other agents share; this repo's bash gate includes it) and
+  -A` / `.` / `--renormalize` (also abbreviated), `git commit -a` / `git commit .` in a work tree
+  other agents share; this repo's bash gate includes it) and
   `harness.gates.stopgate` + Stop hook `require_foreground_wait.py` (a headless session cannot end
   its turn while its background tasks run). New registered key `CLAUDE_CODE_ENTRYPOINT` (set by
   Claude Code; configuration names may now be `HARNESS_*` or a listed foreign name).
 - **Push gates**: push holds (`python -m harness hold …`; the pre-push gate refuses a push that
-  carries a held commit), `python -m harness push` (full suite before git connects, then push;
-  failures classified as remote hang-up / ref race / other), `python -m harness branch-check`
+  carries a held commit — also after amend / rebase / cherry-pick, matched by patch id; a hold on a
+  vanished commit can be released by its sha), `python -m harness push` (holds checked, then the
+  full suite before git connects, then push; refuses `--no-verify`; failures classified as remote
+  hang-up / ref race / other), `python -m harness branch-check`
   (`HARNESS_PROTECTED_BRANCHES`), and reaping of test worktrees a killed pre-push left behind
   (the throwaway worktree is now `<tmp>/prepush-<pid>-…/tree`).
 - **Pods**: `harness.pods.proctree` + `python -m harness killtree` — stop a process tree and the
@@ -76,8 +82,11 @@ blocking, stricter `__version__` parsing for release tags).
   one task in its own worktree and branch, a headless Claude Code session, a watchdog
   (`harness.dispatch.watchdog`) that resumes it after usage limits / transient errors / silent ends
   and never while another process runs it (`dispatch.busy`), transcript states in
-  `dispatch.session`, verification of `done` with repair rounds. New keys `HARNESS_DISPATCH_*`,
-  `HARNESS_WATCH_*`, `HARNESS_CLAUDE_CONFIG_DIR`; `core.ratelimit.next_wait_s` (wait ladder).
+  `dispatch.session`, verification of `done` with repair rounds. Every wait is time-bounded and ends
+  in `blocked`; a timed-out turn is stopped with its process tree; a crashed driver still writes an
+  outcome and notifies. New keys `HARNESS_DISPATCH_*`, `HARNESS_WATCH_*` (including
+  `_NO_TRANSCRIPT_S`, `_MAX_BUSY_S`, `_MAX_LIMITED_S`), `HARNESS_CLAUDE_CONFIG_DIR`;
+  `core.ratelimit.next_wait_s` (wait ladder).
 - **Split classifier**: `python -m harness split-classify` (first-match rules, leak-hit counts,
   reproducible table).
 - **Dev contract**: `AGENTS.md`, `REVIEW_GUIDE.md`, `docs/` knowledge base, `devtools/setup-dev`,

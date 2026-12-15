@@ -221,6 +221,10 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
                 out.extend(_hits(inner, table, allowed_hooks_paths, scoped, depth + 1))
             continue
         verb, top, args = git_subcommand(toks)
+        if not verb:
+            wrapped = harness_push_args(toks)
+            if wrapped is not None:                        # `python -m harness push …` runs `git push …`
+                verb, top, args = "push", [], wrapped
         for tok, value in _alias_defs(verb, top, args):
             if value is None or _alias_hits(value, table, allowed_hooks_paths, depth):
                 out.append({"kind": "alias", "verb": verb or "git", "token": tok,
@@ -255,22 +259,61 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
     return out
 
 
+_SHELL_VALUE_LONG = ("--rcfile", "--init-file")
+
+
 def shell_c_command(toks: List[str]) -> Optional[str]:
     """The command string of ``sh|bash|zsh … -c '<cmd>'``, also with bundled flags (``-lc``,
-    ``-ec``) and options before ``-c``; ``None`` when ``toks`` is not such a call."""
+    ``-ec``) and options before or after ``-c``; ``None`` when ``toks`` is not such a call.
+
+    Options that take a value (``-o``/``+o``/``-O``/``+O`` — also inside a bundle such as ``-eo`` —
+    and ``--rcfile``/``--init-file``) consume the next word, so ``bash -o pipefail -c '…'`` still
+    finds the command string: the first word that is neither an option nor an option's value."""
     if not toks or os.path.basename(toks[0]) not in _SHELLS:
         return None
     seen_c = False
+    pending = 0                                        # words still owed to value-taking options
     for t in toks[1:]:
+        if pending:
+            pending -= 1
+            continue
         if t == "--":
             continue
-        if t.startswith("-") and not t.startswith("--"):
-            seen_c = seen_c or "c" in t[1:]
-            continue
         if t.startswith("--"):
+            if t in _SHELL_VALUE_LONG:
+                pending = 1
+            continue
+        if len(t) > 1 and t[0] in "-+":
+            letters = t[1:]
+            seen_c = seen_c or (t[0] == "-" and "c" in letters)
+            pending = sum(1 for ch in letters if ch in "oO")
             continue
         return t if seen_c else None
     return None
+
+
+_HARNESS_PUSH_MODULES = (("harness", "push"), ("harness.prepush.testfirst",))
+
+
+def harness_push_args(toks: List[str]) -> Optional[List[str]]:
+    """The ``git push`` arguments of ``python -m harness push …`` (that command passes them on to
+    ``git push``, so it is judged like one); None when ``toks`` is not that command."""
+    if not toks or not re.match(r"^python[0-9.]*$", os.path.basename(toks[0])):
+        return None
+    for i, t in enumerate(toks[1:-1], 1):
+        if t != "-m":
+            continue
+        for mod in _HARNESS_PUSH_MODULES:
+            if tuple(toks[i + 1:i + 1 + len(mod)]) == mod:
+                return toks[i + 1 + len(mod):]
+        return None
+    return None
+
+
+def is_no_verify(verb: str, a: str) -> bool:
+    """Does argument ``a`` of ``git <verb>`` skip that verb's hooks (``--no-verify`` and its
+    prefixes; ``-n`` inside a ``commit`` short-flag bundle)?"""
+    return _is_no_verify(verb, a)
 
 
 def _is_no_verify(verb: str, a: str) -> bool:

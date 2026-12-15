@@ -32,6 +32,8 @@ holding memory, locks, ports). The set comes from one snapshot (`plan`); the cal
 is never touched; KILL goes only to processes that are still the same ones (same group, not
 younger than first seen). A process table that cannot be read is "cannot tell" (exit 3), never
 "all gone". It does not judge ownership — that is a gate's job, with the session transcript.
+Known limit: process ages come from `ps` `etime` (one-second resolution), so a pid recycled within
+the same second as a target that was seen at age 0 still passes the "same process" check for KILL.
 
 ## Rules that span modules
 
@@ -50,7 +52,14 @@ One task = one git worktree on its own branch (`<HARNESS_DISPATCH_BRANCH_PREFIX>
 session with a pre-assigned id, one detached driver (`driver.lock`: one per job). The session can
 only *claim* an end (`dispatch done` / `block` write markers); the watchdog keeps it going until a
 marker exists, and the driver verifies a `done` (clean tree, still on the branch, commits beyond the
-base; up to two repair rounds, then `unverified`). Nothing is pushed or merged.
+base; up to two repair rounds, then `unverified`; a worktree whose state cannot be read is
+`unverified` without repair rounds). Nothing is pushed or merged. Each turn runs in its own process
+group; a turn that outlives `HARNESS_AGENT_TIMEOUT_S` is stopped with its whole tree (`proctree`),
+so its tests and git commands do not keep writing into the work tree. A first turn that could not
+start or timed out without leaving a transcript ends `blocked` at once. A driver that crashes still
+writes `outcome.json` (`crashed`, traceback tail) and runs the notify command. `dispatch resume` is
+refused while a driver holds the job (it would only start a second driver that exits); `dispatch
+stop` takes effect at the next tick, after a turn that is already running.
 
 Watchdog rules (table in the module docstring): never resume a session another process runs (or
 when that cannot be told — bounded, then blocked); a usage limit sleeps until the structured reset
@@ -58,7 +67,11 @@ time (+buffer, floor, 6 h ceiling, backoff when the announced reset already pass
 count as a round; transient errors back off; auth / fatal errors block; an ended turn without the
 finish command is nudged (quickly when it was the watchdog's own turn — the driver's first turn
 counts as its own); waits are wall-clock chunks cut short by a marker or by someone resuming by
-hand; `HARNESS_WATCH_MAX_ROUNDS` and three no-progress resumes in a row end in `blocked`.
+hand; `HARNESS_WATCH_MAX_ROUNDS` and three no-progress resumes in a row end in `blocked`. Every kind
+of waiting is bounded in time and ends in `blocked` (which is what reaches a person): another
+process running the session (`HARNESS_WATCH_MAX_BUSY_S`), no transcript or an empty one
+(`HARNESS_WATCH_NO_TRANSCRIPT_S` — also what a wrong `HARNESS_CLAUDE_CONFIG_DIR` looks like), usage
+limits that keep coming back without progress in between (`HARNESS_WATCH_MAX_LIMITED_S` in total).
 Notification is a seam: `HARNESS_DISPATCH_NOTIFY_CMD` gets the outcome file.
 
 ## Planned here

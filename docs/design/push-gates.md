@@ -105,8 +105,9 @@ Known limits (by design, documented):
   pass (a non-ASCII denylist term in UTF-16 is not found). Keep such files out, or review them;
 - the hooks trust the checkout's `.venv` and the `git` on `PATH` (with no `.venv`, `python3` from
   `PATH`): whoever can rewrite those can bypass any local hook. CI is the backstop;
-- the CI gitleaks action is pinned by commit SHA (the `v2` release), so a moved tag cannot change
-  what CI runs; updating it is a deliberate edit of `.github/workflows/ci.yml`;
+- the CI gitleaks action is pinned by SHA — the object id of its `v2` tag, which points at commit
+  `ff98106e` (v2.3.9); an object id covers what it points at, so a moved tag cannot change what CI
+  runs. Updating it is a deliberate edit of `.github/workflows/ci.yml`;
 - the bash gate refuses `HARNESS_LEAK_DENYLIST=…` on a commit / push command line, but a value
   exported earlier in the shell (or in a profile) is honoured: that is where the real value lives;
 - `user.name` / `user.email` set in the repository's own config also count as "own": the identity
@@ -155,7 +156,17 @@ The pre-push gate blocks when a held commit is in the range a ref sends *anew* (
 remote side that already has it sends nothing new), names who held it and why, and offers the two
 ways out: release with a reason (recorded under your name) or push up to the newest commit that
 contains no hold (all holds checked together). Fails closed: an unreadable ledger line or an
-undecidable ancestry blocks. A hold on a commit that no longer exists is reported stale.
+undecidable ancestry blocks.
+
+Rewritten history (`commit --amend`, `rebase`, `pull --rebase`, `cherry-pick`) carries the held
+change under a new sha, which no ancestry test sees. A hold therefore records the commit's
+`git patch-id --stable`, and the gate also compares it with the patch ids of the commits each ref
+sends (`remote..local`; for a new branch, `local --not --remotes`; at most
+`holdcli.PATCH_ID_MAX_COMMITS` per range): the same change under another sha is blocked and the
+message names the new sha. Patch ids that cannot be computed block. Still escaping: the held change
+squashed or edited together with other changes, and merge commits (no patch id — `hold add` says
+the hold matches that sha only). A hold whose commit no longer exists here and whose change is not in
+the push is reported stale; `release` accepts its full sha or a unique prefix (7+ characters) of it.
 
 ## 7. Test-first push (`prepush/testfirst.py`, `prepush/pushfailure.py`)
 
@@ -163,9 +174,13 @@ undecidable ancestry blocks. A hold on a commit that no longer exists is reporte
 timeout gets the connection closed under it (green tests, rc 141, nothing pushed).
 `python -m harness push [git push args]` runs the full suite **before** connecting when the
 receipts say the hook would (same lock, same `run.test_one`, receipt recorded), then pushes; the
-hook still runs everything it always runs, now only needing the guard suite. Before the run it
-reads the remote branch tip: a remote that moved past the pushed commit dooms the push, so it says
-so without testing. Failures are classified (`pushfailure.classify`): `ref-race` (checked first —
+hook still runs everything it always runs, now only needing the guard suite. Arguments that
+would skip the hook (`--no-verify` and its prefixes) are refused (rc 2), and the bash gate judges
+the command like `git push` (`gates.md` §1). Before the run it checks the push holds for the ref it
+is about to send (a held commit refuses the push anyway — find out before the tests, not after)
+and reads the remote branch tip (`ls-remote`, at most `LS_REMOTE_TIMEOUT_S`; a timeout = unknown):
+a remote that moved past the pushed commit dooms the push, so it says so without testing — except
+for a forced push (`-f`, `--force`, `--force-with-lease…`, `+refspec`), where that is intended. Failures are classified (`pushfailure.classify`): `ref-race` (checked first —
 the remote answered), `remote-closed` (retried once; the receipt makes it quick), `other`; git's
 rejection lines are replayed. The advice for a race is *merge*, not rebase (a new sha voids the
 receipt). `--help` anywhere never connects.

@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -144,8 +145,8 @@ class FakeIO:
     """A scripted session: ``turns`` is a list of callables run on each resume; each returns the new
     SessionState (or None = nothing changed) and may set a marker."""
 
-    def __init__(self, st, turns=(), occ=FREE, idle=10 ** 6):
-        self.st, self.turns, self.occ, self.idle = st, list(turns), occ, idle
+    def __init__(self, st, turns=(), occ=FREE, idle=10 ** 6, path="/t.jsonl"):
+        self.st, self.turns, self.occ, self.idle, self.path = st, list(turns), occ, idle, path
         self.mk, self.t, self.slept, self.prompts, self.events = None, T0, [], [], []
 
     def marker(self):
@@ -158,7 +159,7 @@ class FakeIO:
         return self.occ
 
     def state(self):
-        return self.st, "/t.jsonl"
+        return self.st, self.path
 
     def idle_s(self, path):
         return self.idle
@@ -234,6 +235,43 @@ def test_max_rounds_is_a_hard_bound():
     assert "4 resume rounds" in reason and len(io.prompts) == 4 and io.mk[0] == W.BLOCKED
 
 
+BOUNDED = W.Limits(poll_s=30, max_busy_s=3600, no_transcript_max_s=1800, max_limited_s=86400)
+
+
+def run_bounded(io, max_ticks=100000):
+    dog = W.Watchdog(io, "continue", lim=BOUNDED)
+    for _ in range(max_ticks):
+        why = dog.step()
+        if why:
+            return why, dog
+    raise AssertionError("the watchdog did not stop within %d ticks" % max_ticks)
+
+
+def test_no_transcript_is_bounded():
+    io = FakeIO(S.SessionState(S.EMPTY), path=None)
+    why, _ = run_bounded(io)
+    assert why.startswith("blocked:") and "no session transcript" in why and io.prompts == []
+    assert timedelta(seconds=1800) <= io.t - T0 < timedelta(seconds=1900)
+    io = FakeIO(S.SessionState(S.EMPTY), path="/t.jsonl")                  # exists but empty
+    assert "no session transcript" in run_bounded(io)[0]
+
+
+def test_a_usage_limit_that_never_lifts_ends_in_blocked():
+    n = iter(range(10 ** 6))
+    again = (lambda io: S.SessionState(S.LIMITED, resets_at=io.t - timedelta(hours=1), uuid="l%d" % next(n)))
+    io = FakeIO(S.SessionState(S.LIMITED, resets_at=T0 - timedelta(hours=1), uuid="l"), turns=[again] * 1000)
+    why, dog = run_bounded(io)
+    assert why.startswith("blocked:") and "has not lifted" in why and dog.c.rounds == 0
+    assert io.t - T0 >= timedelta(seconds=86400)
+
+
+def test_busy_for_too_long_ends_in_blocked():
+    io = FakeIO(S.SessionState(S.ENDED, uuid="a"), occ=B.Occupancy(B.BUSY, (7,), ("pid 7",)))
+    why, _ = run_bounded(io)
+    assert why.startswith("blocked:") and "pid 7" in why and io.prompts == []
+    assert io.t - T0 >= timedelta(seconds=3600)
+
+
 # ── jobs: pure verification ──────────────────────────────────────────────────────────────────
 def test_verdict():
     assert J.verdict(dirty=False, branch_now="d/1", branch="d/1", commits=2) == (J.VERIFIED, [])
@@ -270,6 +308,10 @@ FAKE_CLAUDE = textwrap.dedent('''\
         done(); say("REPORT: feature added")
     elif mode == "nudge":
         say("I think I am finished")                      # forgot the finish command
+    elif mode == "hang":                                   # a tool child that outlives the turn
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        open(os.environ["FAKE_PIDFILE"], "w").write(str(child.pid))
+        import time; time.sleep(60)
     elif mode == "dirty":
         if first:
             open("feature.txt", "w").write("x"); open("stray.txt", "w").write("y")
@@ -340,3 +382,66 @@ def test_cli_markers_and_status(world, monkeypatch, capsys):
     assert J.main(["status"]) == 0 and job["id"] in capsys.readouterr().out
     assert J.main(["done", "--id", "../x", "--note", "n"]) == 2
     assert J.main(["done", "--id", "nope", "--note", "n"]) == 2
+
+
+def test_first_turn_that_cannot_start_blocks_at_once(world, monkeypatch, tmp_path):
+    monkeypatch.setenv("HARNESS_CLAUDE_BIN", str(tmp_path / "no-such-claude"))
+    out, _ = run_job(world, "work", monkeypatch)
+    assert out["result"] == W.BLOCKED and "could not start" in out["marker"] and out["rounds"] == 0
+
+
+def test_a_turn_that_times_out_is_stopped_with_its_children(world, monkeypatch, tmp_path):
+    pidfile = tmp_path / "child.pid"
+    monkeypatch.setenv("FAKE_PIDFILE", str(pidfile))
+    monkeypatch.setenv("HARNESS_AGENT_TIMEOUT_S", "2")
+    monkeypatch.setenv("HARNESS_KILL_GRACE_S", "0.5")
+    out, job = run_job(world, "hang", monkeypatch)
+    assert out["result"] == W.BLOCKED and "timed out" in out["marker"]
+    child = int(pidfile.read_text())
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    with pytest.raises(ProcessLookupError):
+        os.kill(child, 0)
+    events = [json.loads(x)["event"] for x in open(os.path.join(J.job_dir(C.load(), job["id"]), "events.jsonl"))]
+    assert "turn_timeout" in events
+
+
+def test_a_crashing_driver_still_writes_an_outcome_and_notifies(world, monkeypatch, tmp_path):
+    seen = tmp_path / "notified"
+    note = tmp_path / "notify.sh"
+    note.write_text("#!/bin/sh\ncp \"$1\" %s\n" % seen)
+    note.chmod(0o755)
+    monkeypatch.setenv("HARNESS_DISPATCH_NOTIFY_CMD", str(note))
+
+    def boom(job):
+        raise RuntimeError("disk on fire")
+    monkeypatch.setattr(J, "inspect_worktree", boom)
+    out, _ = run_job(world, "work", monkeypatch)
+    assert out["result"] == J.CRASHED and "disk on fire" in out["problems"][0]
+    assert json.loads(seen.read_text())["result"] == J.CRASHED
+
+
+def test_an_unreadable_worktree_gets_no_repair_rounds(world, monkeypatch):
+    monkeypatch.setattr(J, "inspect_worktree", lambda job: (J.UNVERIFIED, [J.CANNOT_READ], 0))
+    out, job = run_job(world, "work", monkeypatch)
+    events = [json.loads(x)["event"] for x in open(os.path.join(J.job_dir(C.load(), job["id"]), "events.jsonl"))]
+    assert out["result"] == J.UNVERIFIED and "repair" not in events
+
+
+def test_resume_refuses_while_a_driver_runs(world, monkeypatch, capsys):
+    import fcntl
+    cfg = C.load()
+    job = J.create(cfg, repo=world, task="t")
+    d = J.job_dir(cfg, job["id"])
+    with open(os.path.join(d, "driver.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        J.write_marker(d, W.STOPPED, "stopped by a person")
+        assert J.main(["resume", "--id", job["id"], "--note", "go on"]) == 1
+        assert "still running" in capsys.readouterr().err
+        assert J.read_marker(d)[0] == W.STOPPED and not os.path.exists(os.path.join(d, "kick"))
+    assert not J.driver_running(d)

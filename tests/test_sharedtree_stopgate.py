@@ -31,6 +31,11 @@ HOOKS = os.path.join(ROOT, "harness", "hooks")
     ("git commit -a -m x", "git commit -a"),
     ("git commit -am x", "git commit -am"),
     ("git commit --all -F msg", "git commit --all"),
+    ("git add --al", "git add --al"),                          # git accepts unique prefixes
+    ("git add --upd", "git add --upd"),
+    ("git add --renormalize", "git add --renormalize"),        # implies -u
+    ("git commit -m x .", "git commit ."),
+    ("git commit -- :/", "git commit :/"),
 ])
 def test_takes_other_agents_work(cmd, token):
     found = S.hits(cmd)
@@ -42,6 +47,8 @@ def test_takes_other_agents_work(cmd, token):
     "git stash drop", "git add lib/x.py tests/test_x.py", "git add -p lib/x.py",
     "git commit -m 'add all the things'", "git commit -F msg.txt", "git commit -ma",   # -m takes 'a'
     "git commit --amend --no-edit", "git log --grep stash", "echo git stash", "git add -- -A",
+    "git commit -m .", "git commit --message . lib/x.py", "git commit -F . -- lib/x.py",
+    "git add --dry-run lib/x.py", "git commit lib/x.py tests/test_x.py",
 ])
 def test_leaves_own_work_alone(cmd):
     assert S.hits(cmd) == []

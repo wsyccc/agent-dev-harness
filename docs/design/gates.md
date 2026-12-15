@@ -37,7 +37,12 @@ disabling it.
 
 Reserved words that open a command (`if`, `then`, `do`, `while`, `!`, `{` …) are peeled before
 judging (`shellsplit.KEYWORDS`), and `sh|bash|zsh` with bundled flags (`-lc`, `-ec`) is a `-c` call
-(`gatebypass.shell_c_command`).
+(`gatebypass.shell_c_command`); options that take a value (`-o pipefail`, `-O extglob`, `--rcfile
+F`, also `-eo pipefail`) consume it, so the command string is the first word that is neither.
+
+`python -m harness push …` passes its arguments to `git push`, so it is judged like `git push …`
+(`gatebypass.harness_push_args`: `--no-verify`, hook-disabling env, hooks-path redirection); the
+command itself also refuses `--no-verify` (`push-gates.md` §7).
 
 Lexing failure -> allow with a trace (a gate that deadlocks innocent commits is worse); a positive
 verdict always blocks; there is no escape hatch.
@@ -77,8 +82,10 @@ the result, then write.
 ## 6. `gates/sharedtree.py` — do not take other agents' work
 
 Several agents may share one checkout. Blocked: `git stash` that creates a stash (bare, `push`,
-`save` — also with paths: it is still a stash), and sweeping staging: `git add -A|--all|-u|--update`,
-`git add .` / `:/` / `*`, `git commit -a|--all` (also bundled `-am`; `-ma` is a message "a").
+`save` — also with paths: it is still a stash), and sweeping staging: `git add -A|--all|-u|--update|
+--renormalize` (long options also as the unique prefixes git accepts: `--al`, `--upd`), `git add .`
+/ `:/` / `*`, `git commit -a|--all` (also bundled `-am`; `-ma` is a message "a") and `git commit .`
+/ `git commit -- :/` (option values such as `-m .` are skipped, never read as a pathspec).
 Allowed: `git stash list|show` (read), `pop|apply` (recovery — never block the recovery path),
 `drop|clear|create|store|branch`; `git add <paths>`; anything after `--` is a path. The verdict is
 per git sub-command (`gatebypass.git_subcommand`), never a token set: `git log --grep stash` and
@@ -92,6 +99,11 @@ blocks the stop (`{"decision": "block", "reason": …}`) and names every task id
 with the turn and kills them. Interactive sessions are allowed (a person decides); a payload without
 the list is allowed with a warning ("cannot tell" is not "none"); `stop_hook_active` does not exempt
 (Claude Code caps consecutive Stop blocks itself). Register on `Stop`, not `SubagentStop`.
+
+The `background_tasks` field is not part of Claude Code's documented hook input; its shape was taken
+from observed payloads, and the tests use constructed payloads. If a Claude Code version stops
+sending it, the gate degrades to allow-with-warning — after upgrading Claude Code, end a headless
+turn with a background task running once and check that the stop is blocked (Known limits).
 
 ## Known limits
 
@@ -108,7 +120,12 @@ complexity:
   gate reads tool calls only (tool results also carry the deny message, see §4), so a read of a
   file that errored still unlocks writes;
 - the bash gate refuses the leak gate's configuration set inline on a commit / push; a value
-  exported earlier in the same shell is honoured (that is where the real value lives).
+  exported earlier in the same shell is honoured (that is where the real value lives);
+- **shared work tree, discarding commands**: `sharedtree` blocks what *moves* other agents' work
+  (stash, sweeping staging); commands that *discard* it — `git checkout -- .`, `git restore .`,
+  `git reset --hard`, `git clean -f` — are not covered;
+- **Stop gate payload**: it relies on an undocumented `background_tasks` field (§7); without it the
+  gate cannot see background work and only warns.
 
 ## Pitfalls
 

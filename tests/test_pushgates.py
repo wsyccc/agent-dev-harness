@@ -162,6 +162,39 @@ def test_hold_cli_and_gate(tmp_path, capsys):
     assert HC.gate(r, refs, "origin") == 1                                            # fail closed
 
 
+def test_a_rewritten_held_commit_is_still_blocked(tmp_path, capsys):
+    """amend / rebase / cherry-pick give the held change a new sha; its patch id still matches."""
+    r = str(tmp_path / "r")
+    c0, _c1, c2 = make_repo(r)
+    assert HC.main(["--repo", r, "add", c2, "--reason", "waiting for the owner's review"]) == 0
+    g(r, "commit", "--amend", "-qm", "c2 reworded")
+    new = g(r, "rev-parse", "HEAD")
+    assert new != c2
+    capsys.readouterr()
+    assert HC.gate(r, "refs/heads/main %s refs/heads/main %s\n" % (new, ZERO), "origin") == 1
+    err = capsys.readouterr().err
+    assert c2[:12] in err and new[:12] in err and "history rewritten" in err
+    g(r, "reset", "-q", "--hard", c0)                                               # the change is gone
+    g(r, "reflog", "expire", "--expire=now", "--all")
+    g(r, "gc", "-q", "--prune=now")
+    assert HC.gate(r, "refs/heads/main %s refs/heads/main %s\n" % (c0, ZERO), "origin") == 0
+    assert "no longer matches" in capsys.readouterr().err                           # stale, reported
+    assert HC.main(["--repo", r, "release", c2[:10], "--reason", "the change was dropped for good"]) == 0
+    assert H.active_holds(H.parse_ledger(open(H.ledger_path(os.path.join(r, ".git"))).read())[0]) == {}
+
+
+def test_decide_matches_by_patch_id_and_cannot_tell_blocks():
+    holds = {"h": {"op": "hold", "sha": "h", "patch_id": "P"}}
+    refs = [("refs/heads/main", "L", "refs/heads/main", ZERO)]
+    no_anc = (lambda a, b: False)
+    d = H.decide(holds, refs, exists=lambda s: True, is_ancestor=no_anc, patch_ids=lambda l, r: {"P": "n"})
+    assert [b[0] for b in d["blocked"]] == ["h"] and d["rewritten"] == {"h": "n"}
+    d = H.decide(holds, refs, exists=lambda s: False, is_ancestor=no_anc, patch_ids=lambda l, r: None)
+    assert [u[0] for u in d["undecidable"]] == ["h"] and not d["stale"]
+    d = H.decide(holds, refs, exists=lambda s: False, is_ancestor=no_anc, patch_ids=lambda l, r: {})
+    assert [s[0] for s in d["stale"]] == ["h"] and not d["blocked"]
+
+
 def test_hold_set_in_a_linked_worktree_stops_a_push_from_the_main_one(tmp_path):
     r = str(tmp_path / "r")
     _c0, c1, c2 = make_repo(r)
@@ -293,6 +326,34 @@ def test_test_first_push_refuses_when_the_remote_moved_ahead(pushable, tmp_path,
     assert TF.push(r, ["origin", "HEAD:refs/heads/main"]) == 1
     err = capsys.readouterr().err
     assert "has moved past" in err and "running the full suite" not in err and "git merge" in err
+
+
+def test_test_first_push_refuses_hook_skipping_arguments(pushable, capsys):
+    r, remote = pushable
+    for bad in ("--no-verify", "--no-ver"):
+        assert TF.push(r, [bad, "origin", "HEAD:refs/heads/main"]) == 2
+    assert "refused" in capsys.readouterr().err
+    assert subprocess.run(["git", "rev-parse", "--verify", "-q", "main"], cwd=remote).returncode != 0
+
+
+def test_test_first_push_checks_holds_before_running_tests(pushable, capsys):
+    r, remote = pushable
+    head = g(r, "rev-parse", "HEAD")
+    assert HC.main(["--repo", r, "add", head, "--reason", "not ready for the remote yet"]) == 0
+    capsys.readouterr()
+    assert TF.push(r, ["origin", "HEAD:refs/heads/main"]) == 1
+    err = capsys.readouterr().err
+    assert "no tests were run" in err and "running the full suite" not in err
+    assert not os.path.exists(os.path.join(r, ".git", "harness-receipts.jsonl"))
+
+
+@pytest.mark.parametrize("args,forced", [
+    (["origin", "main"], False), (["-f", "origin", "main"], True), (["-fu", "origin", "main"], True),
+    (["--force-with-lease=main", "origin", "main"], True), (["origin", "+HEAD:main"], True),
+    (["--follow-tags", "origin", "main"], False),
+])
+def test_is_forced(args, forced):
+    assert F.is_forced(args) is forced
 
 
 def test_push_help_never_pushes(capsys):
