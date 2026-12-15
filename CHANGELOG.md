@@ -69,6 +69,9 @@ blocking, stricter `__version__` parsing for release tags).
   failures classified as remote hang-up / ref race / other), `python -m harness branch-check`
   (`HARNESS_PROTECTED_BRANCHES`), and reaping of test worktrees a killed pre-push left behind
   (the throwaway worktree is now `<tmp>/prepush-<pid>-…/tree`).
+- **Pods**: `harness.pods.proctree` + `python -m harness killtree` — stop a process tree and the
+  process groups it leads (TERM, grace `HARNESS_KILL_GRACE_S`, re-scan for new forks, KILL), never
+  the caller's own lineage.
 - **Split classifier**: `python -m harness split-classify` (first-match rules, leak-hit counts,
   reproducible table).
 - **Dev contract**: `AGENTS.md`, `REVIEW_GUIDE.md`, `docs/` knowledge base, `devtools/setup-dev`,

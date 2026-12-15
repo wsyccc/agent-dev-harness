@@ -12,6 +12,7 @@
     push [git push args]              run the full suite before git connects, then push (prepush/testfirst)
     hold add|release|list|log …       push holds: "do not push this commit yet" (prepush/holds)
     branch-check <repo> <branch>      may an automated push of <branch> run from this work tree?
+    killtree [--dry-run] <pid>…       stop process trees and the process groups they lead (pods/proctree)
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ DELEGATED = {
     "push": "harness.prepush.testfirst",
     "hold": "harness.prepush.holdcli",
     "branch-check": "harness.prepush.branchcheck",
+    "killtree": "harness.pods.proctree",
 }
 
 

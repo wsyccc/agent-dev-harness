@@ -93,6 +93,7 @@ ROUTES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("tests/test_config_plugins.py", ("core",)),
     ("tests/test_feature.py", ("pipeline",)),
     ("tests/test_pods.py", ("pipeline",)),
+    ("tests/test_proctree.py", ("pipeline",)),
     ("tests/test_receipt_runner.py", ("pipeline", "push-gates")),
     ("tests/test_gates.py", ("gates",)),
     ("tests/test_readgate.py", ("gates",)),

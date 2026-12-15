@@ -10,6 +10,7 @@ the map and the rules that span modules.
 | --- | --- | --- |
 | `pods/scheduler.py` | `plan(tickets, idle)` | `run_once(queue, FleetIO)` |
 | `pods/occupancy.py` | `decide(state, probe)` | the caller's launcher |
+| `pods/proctree.py` | `plan(table, roots, self_pid)` (tree + led process groups, never the own lineage) | `kill_tree` (TERM, grace `HARNESS_KILL_GRACE_S`, re-scan, KILL), `python -m harness killtree` |
 | `dispatch/agents.py` | `last_json_block` (agent turn contract) | `ClaudeCodeRunner.spawn` (`HARNESS_CLAUDE_BIN`, `HARNESS_AGENT_TIMEOUT_S`) |
 | `dispatch/feature/orchestrator.py` | `decide(state)` | — |
 | `dispatch/feature/executor.py` | — | `Executor.step` (spawn A/B, commit + push via `SubprocessGit`) |
@@ -18,6 +19,15 @@ the map and the rules that span modules.
 | `review/arbiter.py` | — | one arbiter turn, binding verdict |
 | `review/codehost.py` | the `CodeHost` seam, `parse_ts` | implementations are plugins (`plugins/codehost/github.py`) |
 | `models/chain.py` | `classify_exit`, budget reservation | `run_chain` (cooldowns file, JSONL receipts; `HARNESS_MODEL_COOLDOWN_S`) |
+
+## Stopping processes (`pods/proctree.py`)
+
+Stopping a process means stopping its tree **and** the process groups it leads: killing by parent
+pid reaches only direct children, and forked workers re-parented to init keep running (and
+holding memory, locks, ports). The set comes from one snapshot (`plan`); the caller's own lineage
+is never touched; KILL goes only to processes that are still the same ones (same group, not
+younger than first seen). A process table that cannot be read is "cannot tell" (exit 3), never
+"all gone". It does not judge ownership — that is a gate's job, with the session transcript.
 
 ## Rules that span modules
 
