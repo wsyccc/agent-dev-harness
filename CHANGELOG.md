@@ -72,6 +72,12 @@ blocking, stricter `__version__` parsing for release tags).
 - **Pods**: `harness.pods.proctree` + `python -m harness killtree` — stop a process tree and the
   process groups it leads (TERM, grace `HARNESS_KILL_GRACE_S`, re-scan for new forks, KILL), never
   the caller's own lineage.
+- **Unattended dispatch**: `python -m harness dispatch start|done|block|status|stop|resume|run` —
+  one task in its own worktree and branch, a headless Claude Code session, a watchdog
+  (`harness.dispatch.watchdog`) that resumes it after usage limits / transient errors / silent ends
+  and never while another process runs it (`dispatch.busy`), transcript states in
+  `dispatch.session`, verification of `done` with repair rounds. New keys `HARNESS_DISPATCH_*`,
+  `HARNESS_WATCH_*`, `HARNESS_CLAUDE_CONFIG_DIR`; `core.ratelimit.next_wait_s` (wait ladder).
 - **Split classifier**: `python -m harness split-classify` (first-match rules, leak-hit counts,
   reproducible table).
 - **Dev contract**: `AGENTS.md`, `REVIEW_GUIDE.md`, `docs/` knowledge base, `devtools/setup-dev`,

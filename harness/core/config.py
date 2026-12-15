@@ -103,6 +103,37 @@ KEYS: Tuple[Key, ...] = (
         "`claude -p` run. Read by the foreground-wait Stop hook to tell headless sessions from "
         "interactive ones. Not something to set by hand.",
         "sdk-cli", env_only=True),
+    Key("HARNESS_CLAUDE_CONFIG_DIR", "~/.claude",
+        "Claude Code configuration directory the dispatched sessions use; their transcripts are read "
+        "from `<dir>/projects/*/<session id>.jsonl`.",
+        "~/.claude"),
+    Key("HARNESS_DISPATCH_DIR", "~/.cache/agent-dev-harness/dispatch",
+        "State directory of `python -m harness dispatch` jobs (task, markers, events, outcome).",
+        "~/.cache/agent-dev-harness/dispatch", kind="path"),
+    Key("HARNESS_DISPATCH_WORKTREE_ROOT", "",
+        "Where dispatch creates its git worktrees (`wt-<job id>`). Empty = next to the repository.",
+        "/srv/agent-worktrees", kind="path"),
+    Key("HARNESS_DISPATCH_BRANCH_PREFIX", "dispatch",
+        "Branch name prefix of dispatch jobs (`<prefix>/<job id>`).",
+        "agent"),
+    Key("HARNESS_DISPATCH_CLAUDE_ARGS", "",
+        "Extra arguments for every dispatched `claude -p` turn (shell-quoted), e.g. a permission mode.",
+        "--permission-mode acceptEdits"),
+    Key("HARNESS_DISPATCH_NOTIFY_CMD", "",
+        "Optional command run when a dispatch job ends, with the path of its `outcome.json` appended "
+        "(the seam for chat / mail notifications). Empty = no notification.",
+        "/usr/local/bin/notify-outcome"),
+    Key("HARNESS_WATCH_POLL_S", "30",
+        "Seconds between watchdog ticks of a dispatch job.",
+        "30", kind="float"),
+    Key("HARNESS_WATCH_NUDGE_IDLE_S", "1200",
+        "Seconds a dispatched session may sit idle after a turn that did not run the finish command "
+        "before the watchdog nudges it (a silent working session waits 3x as long, at least an hour).",
+        "1200", kind="float"),
+    Key("HARNESS_WATCH_MAX_ROUNDS", "30",
+        "Resume rounds a watchdog may start for one job before it marks the job blocked (resumes "
+        "after a usage limit do not count).",
+        "30", kind="int"),
     Key("HARNESS_MODEL_COOLDOWN_S", "1800",
         "Cooldown applied to a rate-limited engine in the model-call chain when it gives no "
         "retry-after.",

@@ -69,7 +69,8 @@ without a second, collision-prone top-level package name.
 ## 5. CLI (`python -m harness`)
 
 `card`, `plan`, `check-cmd`, `explain-failure`, `leak-scan`, `split-classify`, `config`
-(usage in `harness/__main__.py`). `examples/quickstart/` shows the ones that need no credentials.
+(usage in `harness/__main__.py`); `push`, `hold`, `branch-check`, `killtree`, `dispatch` are
+delegated to their modules (`__main__.DELEGATED`), which parse their own arguments. `examples/quickstart/` shows the ones that need no credentials.
 
 ## Pitfalls
 

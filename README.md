@@ -294,23 +294,23 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | Path | What it is |
 | --- | --- |
 | `harness/core/` | Config registry, plugin resolution, `statestore` / `atomicio` / `flockwait`, `ratelimit`, `cardid`, `pathglob`, the `IssueTracker` seam |
-| `harness/pods/` | DAG scheduler over a pod fleet (`scheduler.py`) and the shared occupancy verdict (`occupancy.py`) |
-| `harness/dispatch/` | Agent seam (`agents.py`) and the feature pipeline (`feature/`: state schema, pure orchestrator, executor) |
+| `harness/pods/` | DAG scheduler over a pod fleet (`scheduler.py`), the shared occupancy verdict (`occupancy.py`), process-tree stopping (`proctree.py`) |
+| `harness/dispatch/` | Agent seam (`agents.py`), the feature pipeline (`feature/`), and unattended dispatch: one task in its own worktree kept going by a watchdog (`jobs.py`, `watchdog.py`, `session.py`, `busy.py`) |
 | `harness/review/` | Review loop, arbiter, `CodeHost` seam |
 | `harness/models/` | Engine fallback chain with budgets, cooldowns and receipts |
-| `harness/gates/` | Pure command verdicts (hook bypass, swallowed exit codes), the shell lexer they share, the read gate |
-| `harness/hooks/` | Claude Code `PreToolUse` hooks wrapping the gates, plus an example `settings.json` |
-| `harness/prepush/` | Pre-push entry point (`run.py`), receipts and scope (`receipt.py`), release tags, starvation diagnosis |
+| `harness/gates/` | Pure command verdicts (hook bypass, swallowed exit codes, shared work tree), the Stop-time foreground-wait verdict, the shell lexer they share, the read gate |
+| `harness/hooks/` | Claude Code `PreToolUse` / `Stop` hooks wrapping the gates, plus an example `settings.json` |
+| `harness/prepush/` | Pre-push entry point (`run.py`), receipts and scope (`receipt.py`), release tags, push holds, the test-first push, branch check, starvation diagnosis |
 | `harness/leakguard/` | Leak gate: built-in rules, private denylist, scanner, git collection, hook entry points; split classifier |
 | `harness/plugins/` | `tracker/local_json`, `codehost/github` |
 | `harness/knowledge/`, `harness/board/` | Reserved for the knowledge engines and the card board |
-| `githooks/` | `pre-commit`, `commit-msg` (leak gate), `pre-push` (leak gate, release tags, tests) |
+| `githooks/` | `pre-commit`, `commit-msg` (leak gate), `pre-push` (leak gate, release tags, push holds, tests) |
 | `devtools/` | This repo's dev contract: `setup-dev`, hook wrappers for agents, knowledge-base routing (`kb`) |
 | `docs/` | Knowledge base: index, one design doc per area, pitfalls |
 | `.env.example` | Every configuration key with its purpose and an example (generated) |
 | `.harness/` | Pre-push scope config, leak allowlist |
 | `examples/` | `quickstart/` (runs without credentials), `private/` (templates for the private denylist and split rules) |
-| `tests/` | 334 pytest cases, no network |
+| `tests/` | 450+ pytest cases, no network |
 
 ## Getting started
 
@@ -318,7 +318,7 @@ Requires Python 3.10+; development needs `pytest` and `pytest-xdist`, the harnes
 
 ```bash
 devtools/setup-dev                                     # .venv, dev deps, git hooks, self-check
-.venv/bin/python -m pytest -q -n 4                     # 334 passed, offline
+.venv/bin/python -m pytest -q -n 4                     # all pass, offline, seconds
 .venv/bin/python -m pytest -q -m guard                 # the guard subset
 
 python3 -m harness card bug/1234-2                     # card-id / task-branch parser
@@ -327,6 +327,9 @@ python3 -m harness check-cmd "git push 2>&1 | tail -5" # -> blocked, with the re
 python3 -m harness explain-failure test.log            # resource-starvation diagnosis of a log
 python3 -m harness leak-scan --builtin-only --tree HEAD   # secrets / private shapes in the tree
 python3 -m harness config                              # every configuration key, value and source
+python3 -m harness push origin HEAD:main               # full suite before git connects, then push
+python3 -m harness hold add HEAD --reason "waiting for review"   # no push may carry this commit
+python3 -m harness dispatch start --repo . --task-file task.md   # unattended session + watchdog
 ```
 
 **Leak gate.** The git hooks need a private denylist (names that must never be published). Copy

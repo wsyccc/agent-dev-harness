@@ -12,6 +12,10 @@ the map and the rules that span modules.
 | `pods/occupancy.py` | `decide(state, probe)` | the caller's launcher |
 | `pods/proctree.py` | `plan(table, roots, self_pid)` (tree + led process groups, never the own lineage) | `kill_tree` (TERM, grace `HARNESS_KILL_GRACE_S`, re-scan, KILL), `python -m harness killtree` |
 | `dispatch/agents.py` | `last_json_block` (agent turn contract) | `ClaudeCodeRunner.spawn` (`HARNESS_CLAUDE_BIN`, `HARNESS_AGENT_TIMEOUT_S`) |
+| `dispatch/session.py` | `state_of_lines` (transcript -> active / ended / limited / transient / auth / fatal / empty) | tail reader, `find_session_file` (`HARNESS_CLAUDE_CONFIG_DIR`) |
+| `dispatch/busy.py` | `judge` (does another process run this session: id, work tree, fresh transcript) | `ps` / `/proc` / `lsof` probes |
+| `dispatch/watchdog.py` | `decide` (one tick's action), `core.ratelimit.next_wait_s` | `Watchdog` loop over an injected `WatchIO` |
+| `dispatch/jobs.py` | `verdict` (done = clean, on the branch, commits) | `python -m harness dispatch …`: worktree, driver, markers, outcome (`HARNESS_DISPATCH_*`, `HARNESS_WATCH_*`) |
 | `dispatch/feature/orchestrator.py` | `decide(state)` | — |
 | `dispatch/feature/executor.py` | — | `Executor.step` (spawn A/B, commit + push via `SubprocessGit`) |
 | `dispatch/feature/schema.py` / `state.py` | status strings, loop bounds | `feature_state.json` through `statestore` |
@@ -40,12 +44,28 @@ younger than first seen). A process table that cannot be read is "cannot tell" (
   a review round; the watermark only moves when feedback was really handled.
 - **Every wait is bounded** (`schema.MAX_*`) and ends in `needs_human`. Nothing merges.
 
+## Unattended dispatch (`dispatch/jobs.py`, `watchdog.py`)
+
+One task = one git worktree on its own branch (`<HARNESS_DISPATCH_BRANCH_PREFIX>/<id>`), one headless
+session with a pre-assigned id, one detached driver (`driver.lock`: one per job). The session can
+only *claim* an end (`dispatch done` / `block` write markers); the watchdog keeps it going until a
+marker exists, and the driver verifies a `done` (clean tree, still on the branch, commits beyond the
+base; up to two repair rounds, then `unverified`). Nothing is pushed or merged.
+
+Watchdog rules (table in the module docstring): never resume a session another process runs (or
+when that cannot be told — bounded, then blocked); a usage limit sleeps until the structured reset
+time (+buffer, floor, 6 h ceiling, backoff when the announced reset already passed) and does not
+count as a round; transient errors back off; auth / fatal errors block; an ended turn without the
+finish command is nudged (quickly when it was the watchdog's own turn — the driver's first turn
+counts as its own); waits are wall-clock chunks cut short by a marker or by someone resuming by
+hand; `HARNESS_WATCH_MAX_ROUNDS` and three no-progress resumes in a row end in `blocked`.
+Notification is a seam: `HARNESS_DISPATCH_NOTIFY_CMD` gets the outcome file.
+
 ## Planned here
 
-The unattended dispatcher (watchdog, rate-limit resume, account switching), pod lifecycle tools,
-adversarial change review and mutation probes, model routing on top of an external account-pool
-package. They arrive in later migration steps, each with tests, configuration keys and plugins as
-described in `core.md`.
+Account switching on a usage limit (a runner plugin on top of an external account-pool package),
+pod lifecycle tools, adversarial change review and mutation probes, model routing. They arrive in
+later migration steps, each with tests, configuration keys and plugins as described in `core.md`.
 
 ## Pitfalls
 

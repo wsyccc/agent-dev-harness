@@ -13,6 +13,8 @@
     hold add|release|list|log …       push holds: "do not push this commit yet" (prepush/holds)
     branch-check <repo> <branch>      may an automated push of <branch> run from this work tree?
     killtree [--dry-run] <pid>…       stop process trees and the process groups they lead (pods/proctree)
+    dispatch start|done|block|status|stop|resume|run …
+                                      unattended task in its own worktree, kept going by a watchdog
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ DELEGATED = {
     "hold": "harness.prepush.holdcli",
     "branch-check": "harness.prepush.branchcheck",
     "killtree": "harness.pods.proctree",
+    "dispatch": "harness.dispatch.jobs",
 }
 
 

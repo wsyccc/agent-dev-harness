@@ -82,3 +82,46 @@ def pause_phrase(value, *, now=None) -> str:
         return "not paused - continuing next tick (wait 0s; usually an account was just switched)"
     return "paused until %s local time (%s from now)" % (
         until.astimezone().strftime("%Y-%m-%d %H:%M:%S"), fmt_duration(ahead))
+
+
+# ── how long to wait after hitting a usage limit ──────────────────────────────────────────────
+#: Never wait less (no busy retries) or more (a stale reset time must not pin work for a day).
+MIN_WAIT_S = 300
+MAX_WAIT_S = 21600
+#: No reset time known at all.
+DEFAULT_WAIT_S = 1800
+#: After the announced reset: clock skew and server-side settling.
+BUFFER_S = 120
+#: The n-th consecutive time the announced reset was already in the past (the limit did not lift
+#: when it said it would): back off instead of retrying at the floor forever. Last step = ceiling.
+ELAPSED_BACKOFF_S = (300, 900, 2700, 8100, MAX_WAIT_S)
+
+
+def next_wait_s(ahead_s, backoff_n: int = 0):
+    """-> ``(seconds to wait, next backoff count)``. Pure; the one wait-length rule.
+
+    ``ahead_s`` = (announced reset - now) in seconds, ``None`` = unknown:
+
+    * unknown (or not a finite number) -> :data:`DEFAULT_WAIT_S`, backoff count unchanged (this has
+      nothing to do with a reset time being wrong);
+    * ``<= 0`` (the reset already passed and the limit is still there) -> the next step of
+      :data:`ELAPSED_BACKOFF_S`, count + 1;
+    * ``> 0`` -> until the reset plus :data:`BUFFER_S`, count reset to 0.
+
+    The first and last cases are clamped to ``[MIN_WAIT_S, MAX_WAIT_S]``. A bad ``backoff_n`` counts
+    as 0 (one extra try costs one request; a wrong long wait costs hours).
+    """
+    n = backoff_n if isinstance(backoff_n, int) and not isinstance(backoff_n, bool) and backoff_n >= 0 else 0
+    try:
+        ahead = None if ahead_s is None else float(ahead_s)
+    except (TypeError, ValueError):
+        ahead = None
+    if ahead is None or ahead != ahead or ahead in (float("inf"), float("-inf")):
+        return _clamp(DEFAULT_WAIT_S), n
+    if ahead <= 0:
+        return ELAPSED_BACKOFF_S[min(n, len(ELAPSED_BACKOFF_S) - 1)], n + 1
+    return _clamp(ahead + BUFFER_S), 0
+
+
+def _clamp(sec: float) -> int:
+    return int(max(MIN_WAIT_S, min(float(sec), MAX_WAIT_S)))
