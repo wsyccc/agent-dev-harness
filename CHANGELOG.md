@@ -25,13 +25,17 @@ blocking, stricter `__version__` parsing for release tags).
   come from `HARNESS_CLAUDE_BIN` / `HARNESS_AGENT_TIMEOUT_S`; `GitHubCLI` now requires a login.
 - **Plugins**: `harness.core.plugins` resolves `HARNESS_TRACKER` / `HARNESS_CODEHOST` (built-in name
   or `module:attr`).
+- **`pipeverdict.RC_ONLY_NAMES`** is empty by default (deployments add their own wrapper scripts).
 - **Leak gate**: `harness.leakguard` — built-in shapes + private denylist (outside the repo), on
   pre-commit, commit-msg and pre-push (full pushed tree + every new commit, judged as `git push`
   sends them: no replace objects, no grafts, no per-invocation config, plumbing reads), CI with
   gitleaks. A missing denylist blocks commits and pushes: create it from
   `examples/private/leak-denylist.txt`. `.harness/leakscan.json` holds literal `allow` values.
-- **Git hooks** pick their interpreter themselves (the checkout's `.venv`, else `python3`) and set
-  `PYTHONPATH` to the harness next to them; the `PYTHON` configuration key is gone.
+- **Git hooks** run the harness next to them in an isolated interpreter (the checkout's `.venv`,
+  else `python3`, with `-I`): no `PYTHON=` override (the `PYTHON` configuration key is gone), no
+  caller `PYTHONPATH`, no `harness/` package from the repository being committed. `pre-push` is
+  POSIX `/bin/sh`. Test commands come from `.harness/prepush.json` as committed in the pushed
+  commit.
 - **`cheap_globs`** in `.harness/prepush.json` are path globs now (`*` stays inside one directory,
   `**` spans directories); the defaults are `docs/**` and `**/*.md`.
 - **Release tags** checked on push (`vX.Y.Z` = the one plain `__version__` line, changelog heading,
@@ -39,7 +43,10 @@ blocking, stricter `__version__` parsing for release tags).
 - **Gates**: `git config core.hooksPath <other>` / `--unset`, removing the `[core]` section and
   setting `include.path` (persistently or per invocation) are hook bypasses; assignments reach a
   later push through `export` / `declare -x` / bare `X=…;`; `sh -c` / `eval` are judged on their
-  inner command. New generic read gate `harness.gates.readgate` (piped / redirected readers do not
+  inner command; aliases are judged by their expansion; abbreviated `--no-verify`, bundled
+  `commit -n`, `git send-pack` and merge / rebase / am count. The repo's bash gate refuses the leak
+  gate's own configuration (and `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_SYSTEM` / `GIT_GRAFT_FILE`)
+  inline on a commit or push. New generic read gate `harness.gates.readgate` (piped / redirected readers do not
   count; relative paths follow `cd`).
 - **Split classifier**: `python -m harness split-classify` (first-match rules, leak-hit counts,
   reproducible table).

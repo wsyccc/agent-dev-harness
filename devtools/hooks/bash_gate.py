@@ -20,6 +20,9 @@ LEAK_GATE_ENVS = {
     "HARNESS_LEAK_DENYLIST": ("truthy", "the private half of the leak gate (denylist redirected)"),
     "HARNESS_PRIVATE_DIR": ("truthy", "the private half of the leak gate (private dir redirected)"),
     "HARNESS_ENV_FILE": ("truthy", "the configuration the hooks read"),
+    "GIT_CONFIG_GLOBAL": ("truthy", "the identity the leak gate treats as your own"),
+    "GIT_CONFIG_SYSTEM": ("truthy", "the identity the leak gate treats as your own"),
+    "GIT_GRAFT_FILE": ("truthy", "the history git shows (a grafts file blocks the leak gate anyway)"),
 }
 
 

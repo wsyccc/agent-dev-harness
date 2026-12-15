@@ -23,7 +23,12 @@ letter of every rule was respected; the intent was not. So the gate checks *inte
    section; setting ``include.path`` / ``includeIf.<cond>.path`` (an included file can set the
    hooks path). Reading any of them is fine.
 
-Families 1-3 only judge segments whose git sub-command is push/commit: ``HUSKY=0 npm test`` is fine.
+Families 1-3 judge segments whose git sub-command runs client-side hooks (push, commit, merge,
+rebase, am) or may be an alias for one (a word that is not a known hook-free built-in);
+``HUSKY=0 npm test`` and ``git log --no-verify`` are fine. ``--no-verify`` is recognised in its
+abbreviations (``--no-verif``) and ``-n`` inside bundled commit flags (``-nm``). ``git send-pack``
+pushes without hooks and always counts. Aliases are judged by their value — ``git config
+alias.p '…'`` and ``git -c alias.p=… p`` — as the command they expand to.
 Assignments that reach a later push/commit count too: ``export X=…``, ``declare -x`` / ``typeset -x``,
 and a bare ``X=…;`` statement (it changes an already exported variable). ``sh|bash|zsh -c '…'`` and
 ``eval …`` are judged on their inner command.
@@ -48,7 +53,20 @@ from typing import Dict, List, Mapping, Optional, Sequence
 
 from . import shellsplit
 
-GATED_VERBS = frozenset({"push", "commit"})
+GATED_VERBS = frozenset({"push", "commit", "merge", "rebase", "am"})
+#: Pushes without running any hook at all.
+HOOKLESS_VERBS = frozenset({"send-pack"})
+#: Built-in sub-commands that run no client-side hook. Any other word may be an alias (``git p``
+#: for ``git push``), so it is judged like a gated verb.
+UNHOOKED_BUILTINS = frozenset("""
+    add apply archive bisect blame branch bundle cat-file check-attr check-ignore checkout cherry clean
+    clone config count-objects describe diff diff-files diff-index diff-tree fetch for-each-ref
+    format-patch fsck gc grep hash-object help init log ls-files ls-remote ls-tree merge-base mv notes
+    pull range-diff reflog remote replace reset restore rev-list rev-parse revert rm shortlog show
+    show-ref sparse-checkout stash status submodule switch symbolic-ref tag update-index update-ref
+    var verify-commit verify-tag version worktree cherry-pick maintenance
+""".split())
+_COMMIT_VALUE_SHORTS = frozenset("mFcCt")
 NEUTRAL_VALUES = frozenset({"", "0", "false", "no", "off"})
 HOOKS_PATH_KEY = "core.hookspath"
 _INCLUDE_KEY = re.compile(r"include(?:if\..*)?\.path", re.I)
@@ -205,13 +223,22 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
                 out.extend(_hits(inner, table, allowed_hooks_paths, scoped, depth + 1))
             continue
         verb, top, args = git_subcommand(toks)
+        for tok, value in _alias_defs(verb, top, args):
+            if value is None or _alias_hits(value, table, allowed_hooks_paths, depth):
+                out.append({"kind": "alias", "verb": verb or "git", "token": tok,
+                            "disables": "git hooks, through an alias that expands to a hook bypass"
+                            + (" (value not statically known)" if value is None else "")})
         if verb == "config":
             bad = config_hooks_path(args, allowed_hooks_paths)
             if bad:
                 out.append({"kind": "hooks_path", "verb": verb, "token": bad,
                             "disables": "all git hooks (hooks path redirected or removed)"})
             continue
-        if verb not in GATED_VERBS:
+        if verb in HOOKLESS_VERBS:
+            out.append({"kind": "no_verify", "verb": verb, "token": "git " + verb,
+                        "disables": "every pre-push hook (send-pack never runs hooks)"})
+            continue
+        if not verb or (verb not in GATED_VERBS and verb in UNHOOKED_BUILTINS):
             continue
         for name, value in list(exported.items()) + list(env.items()):
             verdict = env_disables(name, value, table)
@@ -220,7 +247,7 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
                 out.append({"kind": "env", "verb": verb, "token": "%s=%s" % (name, value),
                             "disables": what, "uncertain": verdict is None})
         for a in args:
-            if a == "--no-verify" or (verb == "commit" and a == "-n"):
+            if _is_no_verify(verb, a):
                 out.append({"kind": "no_verify", "verb": verb, "token": a,
                             "disables": "every %s hook" % ("pre-push" if verb == "push" else "pre-commit/commit-msg")})
         hp = _hooks_path_in_top(top)
@@ -228,6 +255,56 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
             out.append({"kind": "hooks_path", "verb": verb, "token": hp,
                         "disables": "all git hooks (hooks path redirected)"})
     return out
+
+
+def _is_no_verify(verb: str, a: str) -> bool:
+    if len(a) >= len("--no-v") and "--no-verify".startswith(a):
+        return True                                    # git accepts unique option prefixes
+    if verb == "commit" and len(a) > 1 and a[0] == "-" and a[1] != "-":
+        for ch in a[1:]:                               # bundled short flags: -nm, -an
+            if ch == "n":
+                return True
+            if ch in _COMMIT_VALUE_SHORTS or not ch.isalpha():
+                return False                           # the rest is that flag's value
+    return False
+
+
+def _alias_defs(verb: str, top: List[str], args: List[str]) -> List[tuple]:
+    """``(token, value)`` for each alias defined by this command (value None = not knowable)."""
+    out = []
+    for i, t in enumerate(top):
+        val = None
+        if t == "-c" and i + 1 < len(top):
+            val = top[i + 1]
+        elif t.startswith("--config-env="):
+            k = t.split("=", 1)[1].split("=", 1)[0]
+            if k.lower().startswith("alias."):
+                out.append((t, None))
+            continue
+        elif t == "--config-env" and i + 1 < len(top):
+            k = top[i + 1].split("=", 1)[0]
+            if k.lower().startswith("alias."):
+                out.append(("--config-env " + top[i + 1], None))
+            continue
+        if val and "=" in val and val.split("=", 1)[0].lower().startswith("alias."):
+            out.append(("-c " + val, val.split("=", 1)[1]))
+    if verb == "config":
+        for j, w in enumerate(args[:-1]):               # the value may itself start with "-"
+            if w.lower().startswith("alias.") and not any(r in args for r in _CONFIG_READS):
+                out.append(("%s %s" % (w, args[j + 1]), args[j + 1]))
+                break
+    return out
+
+
+def _alias_hits(value: str, table: Mapping[str, tuple], allowed: Sequence[str], depth: int) -> bool:
+    if depth >= 3:
+        return False
+    v = value.strip()
+    cmd = v[1:] if v.startswith("!") else "git " + v
+    try:
+        return bool(_hits(cmd, table, allowed, {}, depth + 1))
+    except shellsplit.LexError:
+        return True                                    # an alias we cannot read is not judged safe
 
 
 def describe(found: List[dict]) -> str:

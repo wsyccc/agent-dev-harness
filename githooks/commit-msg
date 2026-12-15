@@ -1,14 +1,17 @@
 #!/bin/sh
 # commit-msg: leak-scan the commit message; a finding blocks the commit.
 # Logic: harness/leakguard/hook.py. No skip switch; never use --no-verify.
+HROOT="$(cd "$(dirname "$0")/.." && pwd -P)" || { echo "commit-msg: cannot locate the harness -> blocked" >&2; exit 1; }
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "commit-msg: cannot locate repository -> blocked" >&2; exit 1; }
 cd "$REPO" || exit 1
-# The harness this hook runs is the one next to it (HROOT), and the interpreter and its import
-# path are fixed here, never taken from the caller: a `PYTHON=` override, or a PYTHONPATH holding a
-# sitecustomize.py, would run before the gate and could end it with "success".
-HROOT="$(cd "$(dirname "$0")/.." && pwd -P)" || { echo "commit-msg: cannot locate the harness -> blocked" >&2; exit 1; }
-unset PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE PYTHONINSPECT PYTHONEXECUTABLE PYTHONPLATLIBDIR PYTHONSAFEPATH
-export PYTHONNOUSERSITE=1 PYTHONPATH="$HROOT"
+# The harness this hook runs is the one next to it (HROOT) -- never a `harness/` package in the
+# repository being committed / pushed, and never anything from the caller's environment: the
+# interpreter runs isolated (`-I`: no PYTHON* variables, no user site, no current directory on
+# sys.path) and HROOT is put on sys.path explicitly. Children (the test run in the pushed tree)
+# inherit none of the PYTHON* variables that could load code before theirs.
+unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE PYTHONINSPECT PYTHONEXECUTABLE PYTHONPLATLIBDIR PYTHONSAFEPATH
+export PYTHONNOUSERSITE=1
 PY="$HROOT/.venv/bin/python3"
 [ -x "$PY" ] || PY="python3"
-exec "$PY" -m harness.leakguard.hook commit-msg "$1"
+RUN='import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)'
+exec "$PY" -I -c "$RUN" "$HROOT" harness.leakguard.hook commit-msg "$1"

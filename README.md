@@ -18,8 +18,8 @@ pipeline runs — and is tested — offline.
 | | |
 | --- | --- |
 | Languages | Python (56 files in `harness/`, 14 in `tests/`, plus `devtools/`), shell (3 git hooks in `githooks/`) |
-| Size | ~4.9k lines in `harness/`, ~1.8k lines of tests |
-| Tests | 143 test functions → 309 collected cases (parametrised); 150 of them carry the `guard` marker; full run a few seconds, no network |
+| Size | ~5.0k lines in `harness/`, ~1.9k lines of tests |
+| Tests | 151 test functions → 333 collected cases (parametrised); 167 of them carry the `guard` marker; full run a few seconds, no network |
 | Runtime deps | none — Python standard library only (`fcntl`, `subprocess`, `dataclasses`, `json`, …) |
 | Dev deps | `pytest`, `pytest-xdist` (`requirements-dev.txt`) |
 | External CLIs (optional, at the seams) | `git`, `gh` (GitHub), `claude` (Claude Code headless), any model CLI for the engine chain |
@@ -120,7 +120,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | **Configuration** | `core/config.py`: one registry of keys (default, purpose, example); environment > `.env` > default; `.env.example` is generated from it. |
 | **Any model CLI** | `models/chain.CommandEngine` wraps an arbitrary CLI (prompt as argv or stdin) as an engine in a fallback chain. |
 | **GitHub Actions** | `.github/workflows/ci.yml`: gitleaks over the full history, the built-in leak shapes over tree and commits, the suite on three Python versions. |
-| **pytest** | 309 cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
+| **pytest** | 333 cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
 
 ## Highlights
 
@@ -160,10 +160,14 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 
 - **Gate on intent, not spelling** — `harness/gates/gatebypass.py`. Each time one spelling of
   "skip the hooks" was forbidden, agents found the next one: `--no-verify`, then an env var that
-  disabled one check inside the hook. The gate therefore judges *families*: `--no-verify` on
-  push/commit and `git commit -n`; hook-disabling env vars (`HUSKY=0`, `HUSKY_SKIP_HOOKS`, `SKIP`,
-  `LEFTHOOK=0`, extendable per repo), including via `export`; and redirecting the hooks directory
-  (`git -c core.hooksPath=…`, `--config-env`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_KEY_<n>`). It
+  disabled one check inside the hook. The gate therefore judges *families*: `--no-verify` (and its
+  abbreviations) on anything that runs hooks, `git commit -n` (also bundled), `git send-pack`;
+  hook-disabling env vars (`HUSKY=0`, `HUSKY_SKIP_HOOKS`, `SKIP`, `LEFTHOOK=0`, extendable per repo),
+  including via `export` / `declare -x` / a bare assignment, and inside `sh -c` / `eval`;
+  redirecting the hooks directory for one invocation (`git -c core.hooksPath=…` or `include.path`,
+  `--config-env`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_KEY_<n>`) or persistently (`git config
+  core.hooksPath <other>`, `--unset`, removing the `[core]` section, `include.path`); and aliases
+  that expand to any of these. It
   deliberately does **not** block `git push -n` (that is `--dry-run`): a gate that lies in either
   direction trains people to work around it.
 - **Explicit failure direction** — "infrastructure fails open, judgement fails closed". A command the
@@ -279,7 +283,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
   `test_concurrent_merges_lose_nothing` hammers `statestore.merge` from four threads.
 - **Offline by construction.** Every external system sits behind a protocol with a fake in the
   tests; the suite runs in ~4 s.
-- **A guard subset.** Tests marked `guard` (card ids, gates, leak rules — 150 cases) are what the pre-push gate
+- **A guard subset.** Tests marked `guard` (card ids, gates, leak rules — 167 cases) are what the pre-push gate
   runs when a green full-suite receipt already covers the change.
 - **This repo eats its own cooking.** Its own git hooks run the leak gate and the suite, its
   `.claude/settings.json` wires the read gate and the command gates for agents working on it, and
@@ -306,7 +310,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | `.env.example` | Every configuration key with its purpose and an example (generated) |
 | `.harness/` | Pre-push scope config, leak allowlist |
 | `examples/` | `quickstart/` (runs without credentials), `private/` (templates for the private denylist and split rules) |
-| `tests/` | 309 pytest cases, no network |
+| `tests/` | 333 pytest cases, no network |
 
 ## Getting started
 
@@ -314,7 +318,7 @@ Requires Python 3.10+; development needs `pytest` and `pytest-xdist`, the harnes
 
 ```bash
 devtools/setup-dev                                     # .venv, dev deps, git hooks, self-check
-.venv/bin/python -m pytest -q -n 4                     # 309 passed, offline
+.venv/bin/python -m pytest -q -n 4                     # 333 passed, offline
 .venv/bin/python -m pytest -q -m guard                 # the guard subset
 
 python3 -m harness card bug/1234-2                     # card-id / task-branch parser
@@ -338,10 +342,12 @@ An empty list is accepted; a missing one blocks every commit and push.
 with an explanation when it blocks. This repo's own wiring (read gate + command gates) is
 `.claude/settings.json` + `devtools/hooks/`.
 
-**Pre-push gate** (this repo, or any repo with `PYTHONPATH` pointing here):
+**Git hooks** (leak gate + pre-push). In this repo `devtools/setup-dev` sets them up. For another
+repository, point its hooks path at this checkout's `githooks/` — the hooks always run the harness
+next to them, never a `harness/` package in the repository being committed or pushed:
 
 ```bash
-git config core.hooksPath githooks
+git config core.hooksPath /path/to/agent-dev-harness/githooks
 # scope config: .harness/prepush.json  (full / guard commands, cheap path globs, release keys)
 ```
 

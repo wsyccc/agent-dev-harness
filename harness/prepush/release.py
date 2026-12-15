@@ -67,8 +67,18 @@ def problems(tag: str, *, version_source: Optional[str], changelog: Optional[str
 
 # ── IO ────────────────────────────────────────────────────────────────────────────────────────
 
+def _gitcmd(*args: str) -> List[str]:
+    return ["git", "--no-replace-objects", *args]       # judge the objects that are pushed
+
+
+def _env() -> dict:
+    from ..leakguard.gitscan import git_env  # noqa: PLC0415
+    return git_env()
+
+
 def _show(repo: str, sha: str, path: str) -> Optional[str]:
-    p = subprocess.run(["git", "cat-file", "blob", "%s:%s" % (sha, path)], cwd=repo, capture_output=True)
+    p = subprocess.run(_gitcmd("cat-file", "blob", "%s:%s" % (sha, path)), cwd=repo, capture_output=True,
+                       env=_env())
     return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else None
 
 
@@ -79,17 +89,18 @@ def _on_remote_branch(repo: str, remote: str, branch: str, sha: str,
     if p.returncode != 0 or not p.stdout.split():
         return None
     tip = p.stdout.split()[0]
-    if run(["git", "cat-file", "-e", tip + "^{commit}"], cwd=repo, capture_output=True).returncode != 0:
+    if run(_gitcmd("cat-file", "-e", tip + "^{commit}"), cwd=repo, capture_output=True, env=_env()).returncode != 0:
         return None
-    return run(["git", "merge-base", "--is-ancestor", sha, tip], cwd=repo, capture_output=True).returncode == 0
+    return run(_gitcmd("merge-base", "--is-ancestor", sha, tip), cwd=repo, capture_output=True,
+               env=_env()).returncode == 0
 
 
 def check_tag(repo: str, tag_ref: str, sha: str, *, remote: str, cfg: dict) -> List[str]:
     c = dict(DEFAULTS)
     c.update({k: cfg[k] for k in DEFAULTS if k in cfg})
     tag = tag_ref[len("refs/tags/"):] if tag_ref.startswith("refs/tags/") else tag_ref
-    commit = subprocess.run(["git", "rev-parse", sha + "^{commit}"], cwd=repo, capture_output=True,
-                            text=True).stdout.strip()
+    commit = subprocess.run(_gitcmd("rev-parse", sha + "^{commit}"), cwd=repo, capture_output=True,
+                            text=True, env=_env()).stdout.strip()
     if not commit:
         return ["cannot resolve %s to a commit" % tag]
     return problems(tag, version_source=_show(repo, commit, c["version_file"]),

@@ -2,17 +2,22 @@
 
 ## 1. Order on `git push` (`githooks/pre-push` -> `harness/prepush/run.py`)
 
-1. drain git's ref list from stdin (`trap '' PIPE`); fix the interpreter and its import path
-   (the checkout's `.venv`, else `python3`; `PYTHONPATH` = the harness next to the hook, other
-   `PYTHON*` variables cleared — a caller's `PYTHON=` or a `sitecustomize.py` on their
-   `PYTHONPATH` never runs) and prove it is a Python with pytest. The `pre-commit` / `commit-msg`
-   hooks do the same;
-2. parse the ref list on ASCII spaces only; a line that does not parse blocks;
+1. drain git's ref list from stdin (`trap '' PIPE`; the hook is POSIX `/bin/sh`, so `BASH_ENV`
+   is never sourced); run **the harness next to the hook** with the checkout's `.venv` (else
+   `python3`) in isolated mode (`-I`: no `PYTHON*` variables, no user site, no current directory —
+   a `harness/` package in the pushed repository or a `sitecustomize.py` on the caller's
+   `PYTHONPATH` never runs); clear `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP` and friends for the
+   test run; prove the interpreter can import pytest. `pre-commit` / `commit-msg` run their
+   harness the same way (no pytest check: they need none);
+2. parse the ref list on ASCII spaces only; a line that does not parse blocks; an all-zero local
+   object id (SHA-1 or SHA-256) is a deletion;
 3. **leak gate** on the pushed content (`leakguard.hook.gate_push`) — nothing is tested while the
    push would leak;
 4. **release tags**: every pushed `refs/tags/*` must pass `prepush/release.py`;
 5. tests on the exact pushed commit (throwaway worktree if HEAD differs or is dirty), scope from
    receipts (`prepush/receipt.py`), serialised per machine (`HARNESS_PREPUSH_LOCK_TIMEOUT_S`).
+   The test commands and release keys come from `.harness/prepush.json` **as committed in the
+   pushed commit** — an uncommitted edit cannot change what a push runs.
 
 Any step that cannot judge blocks. There is no environment variable that skips any of it.
 
@@ -34,10 +39,13 @@ git's `#` lines), `pre-push` (below), CI.
   values, identity lines only): the pusher's `user.name` / `user.email` from the config *files*
   (not `git -c`). CI has no configured identity, so this repository's published author email is
   a literal in the allowlist. Any other identity is judged — e.g. commits cherry-picked from a private
-  repository keep their original authors — and a private term blocks in every identity.
+  repository keep their original authors — and a private term blocks in every identity, the own
+  one included (exemptions never reach the denylist). Text after the `<email>` other than the
+  timestamp is scanned as a header.
 
 **Git shows the scanner what `git push` sends**: replace refs are ignored
-(`--no-replace-objects`, `GIT_NO_REPLACE_OBJECTS=1`); a grafts file blocks; per-invocation config
+(`--no-replace-objects`, `GIT_NO_REPLACE_OBJECTS=1`); a grafts file blocks (`info/grafts` or
+`GIT_GRAFT_FILE` — the variable is kept, since push honours it too); per-invocation config
 (`git -c …`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_KEY_<n>`) is not passed to the scanner's git
 calls; commits are read with plumbing (`cat-file commit`, `diff-tree --root`) that
 `log.showRoot`, `i18n.logOutputEncoding`, `diff.noprefix` and friends do not change; a commit
@@ -91,6 +99,11 @@ Known limits (by design, documented):
 - the hooks trust the checkout's `.venv` and the `git` on `PATH` (with no `.venv`, `python3` from
   `PATH`): whoever can rewrite those can bypass any local hook. CI is the backstop;
 - the CI gitleaks action is pinned by major tag (`@v2`), not by commit SHA;
+- the bash gate refuses `HARNESS_LEAK_DENYLIST=…` on a commit / push command line, but a value
+  exported earlier in the shell (or in a profile) is honoured: that is where the real value lives;
+- `user.name` / `user.email` set in the repository's own config also count as "own": the identity
+  exemption trusts the config files (it ignores `git -c`; the bash gate refuses
+  `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_SYSTEM` on a commit / push);
 - the gate judges shapes and the names it was given, not meaning — the reviewer still reads.
 
 **CI** (`.github/workflows/ci.yml`): gitleaks over the full history, then

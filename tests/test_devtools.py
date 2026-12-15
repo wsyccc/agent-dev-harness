@@ -18,5 +18,4 @@ def test_hook_scripts_are_executable_in_git():
     modes = {line.split("\t")[1]: line.split()[0] for line in out.splitlines()}
     for rel in ("githooks/pre-push", "githooks/pre-commit", "githooks/commit-msg", "devtools/setup-dev",
                 "devtools/kb", "devtools/hooks/run"):
-        if rel in modes:                       # tracked files must carry the executable bit
-            assert modes[rel] == "100755", rel
+        assert modes.get(rel) == "100755", rel      # present, tracked, and executable

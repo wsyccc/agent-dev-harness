@@ -36,8 +36,8 @@ def test_nothing_outside_config_reads_the_environment():
 
 
 def test_parse_env_file():
-    text = "# c\nexport A=1\nB = 'two words'\nC=\"q\"\nD=x # trailing\nnot a line\n"
-    assert C.parse_env_file(text) == {"A": "1", "B": "two words", "C": "q", "D": "x"}
+    text = "# c\nexport A=1\nB = 'two words'\nC=\"q\"\nD=x # trailing\nnot a line\nE=\"v w\" # note\nF='a#b'\n"
+    assert C.parse_env_file(text) == {"A": "1", "B": "two words", "C": "q", "D": "x", "E": "v w", "F": "a#b"}
 
 
 def test_resolve_precedence_and_unknown_and_env_only():

@@ -59,6 +59,16 @@ def test_heredoc_is_a_lex_error():
     "bash -c 'git push " + NV + "'",
     "sh -c \"HUSKY=0 git commit -m x\"",
     "eval git push " + NV,
+    "git config alias.p \"-c core.hooksPath=/tmp/x push\"",    # aliases expand to a bypass
+    "git config --global alias.p 'push " + NV + "'",
+    "git config alias.p '!git push " + NV + "'",
+    "git -c alias.p='-c core.hooksPath=/tmp/x push' p",
+    "git --config-env=alias.p=VAR p",
+    "git p " + NV,                                            # an unknown word may be an alias
+    "git push " + NV[:-1],                                     # git accepts unique option prefixes
+    "git commit -nm x",                                       # bundled short flags
+    "git send-pack origin main",                              # pushes without running hooks
+    "git merge " + NV + " topic",
 ])
 def test_bypass_detected(cmd):
     assert gatebypass.hits(cmd), cmd
@@ -80,6 +90,12 @@ def test_bypass_detected(cmd):
     "git config --list",
     "X=1; git status",
     "bash -c 'git status'",
+    "git config alias.st status",
+    "git -c alias.st=status st",
+    "git config --get alias.p",
+    "git commit -mn",                                         # -m takes "n" as its value
+    "git commit -am x",
+    "git merge topic",
 ])
 def test_bypass_allowed(cmd):
     assert gatebypass.hits(cmd) == [], cmd

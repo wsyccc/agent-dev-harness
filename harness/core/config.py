@@ -16,8 +16,9 @@ Sources, highest priority first:
    Only registered names are taken from it; anything else is reported by :attr:`Config.unknown`;
 3. the key's default.
 
-Keys marked ``env_only`` are read by shell code (the git hooks) straight from the process
-environment; an env file cannot reach them, and ``.env.example`` lists them commented out.
+Keys marked ``env_only`` come from the process environment only (they decide where the leak gate
+looks for private files, or which env file to read); an env file cannot reach them, and
+``.env.example`` lists them commented out.
 
 The env-file parser (:func:`parse_env_file`) is deliberately small: ``KEY=value`` lines, optional
 ``export`` prefix, ``#`` comments, single or double quotes around the whole value. No variable
@@ -119,8 +120,9 @@ def parse_env_file(text: str) -> Dict[str, str]:
         if not m:
             continue
         name, val = m.group(1), m.group(2)
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in "'\"":
-            val = val[1:-1]
+        q = re.match(r"""^(['"])(.*?)\1(?:\s+#.*)?$""", val) if val[:1] in ("'", '"') else None
+        if q:
+            val = q.group(2)
         elif " #" in val:
             val = val.split(" #", 1)[0].rstrip()
         out[name] = val

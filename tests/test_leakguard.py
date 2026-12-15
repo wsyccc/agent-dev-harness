@@ -591,3 +591,87 @@ def test_submodule_paths_are_scanned(leakrepo, tmp_path):
     git(leakrepo, "commit", "-qm", "submodule")
     tip = git(leakrepo, "rev-parse", "HEAD").stdout.strip()
     assert any(f.where.startswith("path ") for f in G.scan_tree(str(leakrepo), tip, _scanner(leakrepo)))
+
+
+def test_hooks_run_their_own_harness_not_the_one_in_the_target_repo(leakrepo):
+    """A `harness/` package inside the repository being committed must not replace the gate."""
+    fake = leakrepo / "harness" / "leakguard"
+    fake.mkdir(parents=True)
+    (leakrepo / "harness" / "__init__.py").write_text("")
+    (fake / "__init__.py").write_text("")
+    (fake / "hook.py").write_text("import sys\nsys.exit(0)\n")
+    git(leakrepo, "config", "core.hooksPath", os.path.join(ROOT, "githooks"))
+    (leakrepo / "a.txt").write_text("hello acme\n")
+    git(leakrepo, "add", "a.txt")
+    p = git(leakrepo, "commit", "-qm", "add file", check=False)
+    assert p.returncode != 0 and "pre-commit: leak scan" in p.stderr
+
+
+def test_own_identity_never_exempts_a_private_term(leakrepo):
+    git(leakrepo, "config", "user.name", "Acme Person")
+    (leakrepo / "a.txt").write_text("a\n")
+    tip = _commit_all(leakrepo, "c")
+    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), _scanner(leakrepo))
+    assert any("identity" in f.where and f.category == "private" for f in found)
+    s = Scanner(D.parse("acme"), builtin=False)
+    assert s.scan_line("acme", exempt=frozenset({"acme"}))           # exact value too
+
+
+def test_graft_file_from_the_environment_blocks(leakrepo, tmp_path, monkeypatch):
+    tip = _commit_all(leakrepo, "base") if (leakrepo / "x").write_text("x") else None
+    graft = tmp_path / "grafts"
+    graft.write_text(tip + "\n")
+    monkeypatch.setenv("GIT_GRAFT_FILE", str(graft))
+    with pytest.raises(G.GitError, match="grafts"):
+        G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), _scanner(leakrepo))
+
+
+def test_text_after_the_identity_email_is_scanned(leakrepo):
+    (leakrepo / "a.txt").write_text("a\n")
+    tip = _commit_all(leakrepo, "c")
+    raw = git(leakrepo, "cat-file", "commit", tip).stdout
+    forged = raw.replace("<dev@example.com>", "<dev@example.com> acme", 1)
+    sha = subprocess.run(["git", "hash-object", "--literally", "-t", "commit", "-w", "--stdin"], cwd=leakrepo, input=forged,
+                         text=True, capture_output=True, check=True).stdout.strip()
+    assert any("headers" in f.where for f in G.scan_commit(str(leakrepo), sha, _scanner(leakrepo)))
+
+
+@pytest.mark.guard
+def test_sha256_deletions_carry_no_content():
+    zero64 = "0" * 64
+    line = "(delete) %s refs/heads/x %s\n" % (zero64, "1" * 64)
+    from harness.prepush import run as P
+    assert P.parse_refs(line) == [] and G.is_zero(zero64) and not G.is_zero("")
+
+
+def test_prepush_config_comes_from_the_pushed_commit(leakrepo):
+    from harness.prepush import run as P
+    (leakrepo / ".harness").mkdir()
+    (leakrepo / ".harness" / "prepush.json").write_text(json.dumps({"full": ["pytest", "-q"]}))
+    tip = _commit_all(leakrepo, "cfg")
+    (leakrepo / ".harness" / "prepush.json").write_text(json.dumps({"full": ["true"]}))   # uncommitted
+    assert P.load_config(str(leakrepo), tip)["full"] == ["pytest", "-q"]
+    assert P.load_config(str(leakrepo))["full"] == ["true"]
+
+
+def test_commit_msg_hook_uses_the_staged_allowlist(leakrepo, tmp_path):
+    pub = "pub" + "@personal-mail.io"
+    (leakrepo / ".harness").mkdir()
+    (leakrepo / ".harness" / "leakscan.json").write_text(json.dumps({"allow": [pub]}))
+    git(leakrepo, "add", "-A")
+    msg = tmp_path / "msg"
+    msg.write_text("Reported-by: %s\n" % pub)
+    p = subprocess.run([sys.executable, "-m", "harness.leakguard.hook", "commit-msg", str(msg)], cwd=leakrepo,
+                       capture_output=True, text=True, env=_env())
+    assert p.returncode == 0, p.stderr
+
+
+def test_release_reads_the_real_objects_not_replacements(leakrepo):
+    from harness.prepush import release as RE
+    (leakrepo / "v.py").write_text('__version__ = "0.1.0"\n')
+    tip = _commit_all(leakrepo, "v")
+    real = git(leakrepo, "rev-parse", "HEAD:v.py").stdout.strip()
+    fake = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=leakrepo, input='__version__ = "0.2.0"\n',
+                          text=True, capture_output=True, check=True).stdout.strip()
+    git(leakrepo, "replace", real, fake)
+    assert RE.version_of(RE._show(str(leakrepo), tip, "v.py")) == "0.1.0"

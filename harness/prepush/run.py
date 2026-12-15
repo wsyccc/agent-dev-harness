@@ -14,7 +14,7 @@
 5. On failure, check the output for the resource-starvation fingerprint so an agent does not
    "fix" healthy code.
 
-Config: ``.harness/prepush.json`` in the repo root, e.g.::
+Config: ``.harness/prepush.json`` **as committed in the pushed commit**, e.g.::
 
     {"full":  ["{python}", "-m", "pytest", "-q"],
      "guard": ["{python}", "-m", "pytest", "-q", "-m", "guard"],
@@ -40,7 +40,6 @@ from ..leakguard import hook as leakhook
 from . import receipt as R
 from . import release, starvation
 
-ZERO = "0" * 40
 DEFAULT_CONFIG = {
     "full": ["{python}", "-m", "pytest", "-q"],
     "guard": ["{python}", "-m", "pytest", "-q", "-m", "guard"],
@@ -57,15 +56,27 @@ def parse_refs(text: str) -> List[str]:
     judged by :func:`harness.leakguard.gitscan.parse_refs` (raises ``ValueError`` -> block)."""
     shas: List[str] = []
     for _, local_sha, _, _ in leakscan.parse_refs(text):
-        if local_sha != ZERO and local_sha not in shas:
+        if not leakscan.is_zero(local_sha) and local_sha not in shas:
             shas.append(local_sha)
     return shas
 
 
-def load_config(repo: str) -> dict:
+CONFIG_FILE = ".harness/prepush.json"
+
+
+def load_config(repo: str, rev: Optional[str] = None) -> dict:
+    """Defaults updated by ``.harness/prepush.json`` — as committed at ``rev`` when given (the
+    pushed commit: an uncommitted edit of the test command must not decide what a push runs),
+    else from the working tree."""
     cfg = dict(DEFAULT_CONFIG)
+    if rev:
+        p = subprocess.run(["git", "--no-replace-objects", "cat-file", "blob", "%s:%s" % (rev, CONFIG_FILE)],
+                           cwd=repo, capture_output=True, text=True)
+        if p.returncode == 0:
+            cfg.update(json.loads(p.stdout))
+        return cfg
     try:
-        with open(os.path.join(repo, ".harness", "prepush.json"), encoding="utf-8") as f:
+        with open(os.path.join(repo, CONFIG_FILE), encoding="utf-8") as f:
             cfg.update(json.load(f))
     except FileNotFoundError:
         pass
@@ -154,10 +165,10 @@ def main(argv=None) -> int:
     rc = leakhook.gate_push(repo, refs, remote)
     if rc != 0:
         return rc
-    cfg = load_config(repo)
     for _, local_sha, remote_ref, _ in leakscan.parse_refs(refs):
-        if local_sha != ZERO and remote_ref.startswith("refs/tags/"):
-            bad = release.check_tag(repo, remote_ref, local_sha, remote=url or remote, cfg=cfg)
+        if not leakscan.is_zero(local_sha) and remote_ref.startswith("refs/tags/"):
+            bad = release.check_tag(repo, remote_ref, local_sha, remote=url or remote,
+                                    cfg=load_config(repo, _commit_of(repo, local_sha)))
             if bad:
                 sys.stderr.write("pre-push: release tag %s refused:\n  - %s\n" % (remote_ref, "\n  - ".join(bad)))
                 return 1
@@ -176,7 +187,7 @@ def main(argv=None) -> int:
     try:
         flockwait.acquire(fd, timeout=C.load().int("HARNESS_PREPUSH_LOCK_TIMEOUT_S"), on_wait=on_wait)
         for sha in shas:
-            rc = test_one(repo, sha, cfg, ledger)
+            rc = test_one(repo, sha, load_config(repo, sha), ledger)
             if rc != 0:
                 return rc
         return 0

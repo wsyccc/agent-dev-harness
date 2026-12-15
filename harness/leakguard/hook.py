@@ -73,8 +73,8 @@ def commit_msg(path: str) -> int:
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             msg = f.read()
-        found = G.scan_message(msg, make_scanner(repo))
-    except (OSError, D.DenylistError, ValueError) as e:
+        found = G.scan_message(msg, make_scanner(repo).with_allow(G.allow_at(repo, "")))
+    except (OSError, D.DenylistError, ValueError, G.GitError) as e:
         return _blocked("commit-msg", str(e))
     if found:
         sys.stderr.write(render(found, header="commit-msg: leak scan found %d item(s) in the commit message "

@@ -35,7 +35,9 @@ from typing import List, Tuple
 from . import shellsplit
 from .gatebypass import git_subcommand
 
-RC_ONLY_NAMES = frozenset({"safe-push", "safe-push.sh"})
+#: Wrapper scripts whose exit code is their only verdict (a deployment's own push wrapper, say).
+#: Empty here; a deployment that has such wrappers extends this set.
+RC_ONLY_NAMES: frozenset = frozenset()
 RC_ONLY_PAIRS = frozenset({("git", "push"), ("npm", "run")})
 TAIL_VERDICT_NAMES = frozenset({"pytest", "yarn"})
 TRUNCATING_SINKS = frozenset({"head"})

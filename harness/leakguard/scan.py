@@ -56,9 +56,9 @@ class Scanner:
             for m in r.matches(text):
                 if m.group(0) not in self.allow and m.group(0) not in exempt:
                     yield r.name, r.category, m
-        for t in self.terms:
+        for t in self.terms:                 # a private term is never exempt, not even in an own identity
             for m in t.regex.finditer(text):
-                if m.group(0) and m.group(0) not in exempt:
+                if m.group(0):
                     yield "denylist " + t.label, "private", m
 
     def scan_line(self, text: str, *, exempt: FrozenSet[str] = frozenset()) -> List[Tuple[str, str, str]]:

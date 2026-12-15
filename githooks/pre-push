@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # pre-push: leak-scan the pushed content, check release tags, then run the test suite on the tree
 # being pushed; any of them red => push blocked. Logic: harness/prepush/run.py.
 # Install:  devtools/setup-dev   (sets core.hooksPath=githooks and builds .venv)
@@ -10,7 +10,7 @@
 # --no-verify. So: ignore SIGPIPE and drain stdin first, before anything can exit early.
 trap '' PIPE
 REFS="$(cat || true)"
-set -uo pipefail
+set -u
 
 # Git hands us no refs when every ref was already rejected (non-fast-forward) or up to date:
 # nothing will be pushed, so there is nothing to test. This is not a bypass -- the remote does not change.
@@ -19,26 +19,29 @@ case "$REFS" in
   *) echo "pre-push: no refs to update; nothing to test" >&2; exit 0 ;;
 esac
 
+HROOT="$(cd "$(dirname "$0")/.." && pwd -P)" || { echo "pre-push: cannot locate the harness -> blocked" >&2; exit 1; }
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || {
   echo "pre-push: cannot locate repository -> blocked (cannot judge = do not allow)" >&2; exit 1; }
 cd "$REPO" || exit 1
 
-# The harness this hook runs is the one next to it (HROOT), and the interpreter and its import
-# path are fixed here, never taken from the caller: a `PYTHON=` override, or a PYTHONPATH holding a
-# sitecustomize.py, would run before the gate and could end it with "success".
-HROOT="$(cd "$(dirname "$0")/.." && pwd -P)" || { echo "pre-push: cannot locate the harness -> blocked" >&2; exit 1; }
-unset PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE PYTHONINSPECT PYTHONEXECUTABLE PYTHONPLATLIBDIR PYTHONSAFEPATH
-export PYTHONNOUSERSITE=1 PYTHONPATH="$HROOT"
+# The harness this hook runs is the one next to it (HROOT) -- never a `harness/` package in the
+# repository being committed / pushed, and never anything from the caller's environment: the
+# interpreter runs isolated (`-I`: no PYTHON* variables, no user site, no current directory on
+# sys.path) and HROOT is put on sys.path explicitly. Children (the test run in the pushed tree)
+# inherit none of the PYTHON* variables that could load code before theirs.
+unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE PYTHONINSPECT PYTHONEXECUTABLE PYTHONPLATLIBDIR PYTHONSAFEPATH
+export PYTHONNOUSERSITE=1
 PY="$HROOT/.venv/bin/python3"
 [ -x "$PY" ] || PY="python3"
+RUN='import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)'
 
 # The interpreter must prove it is a real Python 3 that can import pytest. Otherwise a fake
 # `python3` (only reachable from PATH, when the checkout has no .venv) would turn every check into
 # a no-op that "passes" -- a de-facto skip switch.
-if [ "$("$PY" -c 'import sys, pytest; sys.stdout.write("ok")' 2>/dev/null)" != "ok" ]; then
+if [ "$("$PY" -I -c 'import sys, pytest; sys.stdout.write("ok")' 2>/dev/null)" != "ok" ]; then
   echo "pre-push: $PY is not a Python 3 with pytest installed -> blocked" >&2
   echo "          install test deps (pip install pytest) and push again; do not skip the hook" >&2
   exit 1
 fi
 
-printf '%s\n' "$REFS" | "$PY" -m harness.prepush.run "$@"
+printf '%s\n' "$REFS" | "$PY" -I -c "$RUN" "$HROOT" harness.prepush.run "$@"

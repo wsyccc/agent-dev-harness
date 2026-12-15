@@ -44,6 +44,11 @@ from ..core import config as C
 from .scan import ALLOW_FILE, Finding, Scanner, dedupe, mask, parse_allow
 
 ZERO = "0" * 40
+
+
+def is_zero(sha: str) -> bool:
+    """The all-zero object id of either hash function (SHA-1: 40, SHA-256: 64 digits)."""
+    return bool(sha) and set(sha) == {"0"}
 #: Blobs above this are not scanned by the push gate -> the push is blocked (cannot judge).
 MAX_BLOB = 50_000_000
 _DIFF_OPTS = ("--no-color", "--no-ext-diff", "--no-textconv", "--text", "-U0")
@@ -54,7 +59,10 @@ class GitError(RuntimeError):
     pass
 
 
-_DROP_ENV = ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE")
+# Only variables that change what *the scanner* sees without changing what `git push` sends may be
+# dropped. GIT_GRAFT_FILE is kept on purpose: push honours it, and check_history_view() sees it
+# through `rev-parse --git-path info/grafts` and blocks.
+_DROP_ENV = ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT")
 
 
 def git_env() -> dict:
@@ -158,7 +166,7 @@ def new_commits(repo: str, local_sha: str, remote_sha: str, remote: str = "") ->
     first). Remote-tracking refs are deliberately not used: they are local and can be stale or
     moved, and a new ref (``remote_sha`` all zeros) is judged with its whole history."""
     args = ["rev-list", "--reverse", local_sha]
-    if remote_sha and remote_sha != ZERO and _run(repo, "cat-file", "-e", remote_sha + "^{commit}").returncode == 0:
+    if remote_sha and not is_zero(remote_sha) and _run(repo, "cat-file", "-e", remote_sha + "^{commit}").returncode == 0:
         args += ["--not", remote_sha]
     return [s for s in _text(_git(repo, *args)).split() if s]
 
@@ -175,7 +183,8 @@ def own_identity(repo: str) -> FrozenSet[str]:
     return frozenset(out)
 
 
-_PERSON = re.compile(r"^(.*?) <([^>]*)>")
+_PERSON = re.compile(r"^(.*?) <([^>]*)>(.*)$", re.S)
+_STAMP = re.compile(r"^ \d+ [+-]\d{4}$")
 
 
 def read_commit(repo: str, sha: str) -> Tuple[List[str], List[str], List[str], str]:
@@ -203,6 +212,8 @@ def read_commit(repo: str, sha: str) -> Tuple[List[str], List[str], List[str], s
         elif key in ("author", "committer"):
             m = _PERSON.match(val)
             ident += [m.group(1), m.group(2)] if m else [val]
+            if m and not _STAMP.match(m.group(3)):
+                other.append(m.group(3))                # anything after "<email>" but the timestamp
         elif key == "encoding":
             encoding = val.strip()
             other.append(val)
@@ -315,7 +326,7 @@ def scan_push(repo: str, refs_text: str, scanner: Scanner, *, remote: str = "") 
     check_history_view(repo)
     ident = own_identity(repo)
     for local_ref, local_sha, remote_ref, remote_sha in refs:
-        if local_sha == ZERO:
+        if is_zero(local_sha):
             continue                                   # deletion: no content leaves
         commit = _text(_git(repo, "rev-parse", local_sha + "^{commit}")).strip()
         s = scanner.with_allow(allow_at(repo, commit))

@@ -7,7 +7,10 @@ Claude Code `PreToolUse` payload (stdin JSON; exit 0 = allow, exit 2 + stderr = 
 
 Families (details and the reasoning in the module docstring):
 
-1. `--no-verify` on push / commit, `git commit -n` (not `git push -n`, which is `--dry-run`);
+1. `--no-verify` (and its abbreviations, `--no-verif`) on a sub-command that runs hooks (push,
+   commit, merge, rebase, am — or any word that is not a known hook-free built-in, since it may be
+   an alias), `git commit -n` including bundled flags (`-nm`); not `git push -n` (`--dry-run`).
+   `git send-pack` pushes without hooks and always counts;
 2. hook-disabling env vars on a push / commit (`HUSKY=0`, `SKIP=…`, `LEFTHOOK=0` …, also via
    `export`; an unknowable value like `HUSKY=$X` counts as disabling);
 3. per-invocation hooks-path redirection (`-c core.hooksPath=…`, `--config-env`,
@@ -23,8 +26,14 @@ Assignments reach a later push / commit through `export`, `declare -x` / `typese
 `X=…;` statement; `sh|bash|zsh -c '…'` and `eval …` are judged on their inner command. In family 4,
 `get` / `list` are reads only as the sub-command (`git config core.hooksPath get` sets a path).
 
+Aliases are judged by what they expand to: `git config alias.p '<value>'` and
+`git -c alias.p=<value> …` are a bypass when `git <value>` (or the shell command of a `!` alias) is
+one; `--config-env=alias.…` is not knowable and counts.
+
 Callers can extend family 2 per repo (`extra_envs`): this repo's bash gate treats setting the leak
-gate's own configuration inline on a commit / push as disabling it.
+gate's own configuration (`HARNESS_LEAK_DENYLIST`, `HARNESS_PRIVATE_DIR`, `HARNESS_ENV_FILE`), and
+`GIT_CONFIG_GLOBAL` / `GIT_CONFIG_SYSTEM` / `GIT_GRAFT_FILE`, inline on a commit / push as
+disabling it.
 
 Lexing failure -> allow with a trace (a gate that deadlocks innocent commits is worse); a positive
 verdict always blocks; there is no escape hatch.
