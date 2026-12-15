@@ -43,14 +43,16 @@ command: an option the gate does not know (`zsh --emulate sh -c '…'`) costs on
 instead of hiding the command, and the positional words after the command string are judged too
 (a false positive blocks). A word that cannot be lexed (an option value such as `"'"`) is skipped;
 only when no word lexes does the call fail open. A script that uses its positional parameters
-(`"$@"`, `$1` …) is a bypass when a following word is a hook-skip spelling
-(`bash -c 'git push "$@"' _ --no-verify`; `gatebypass.positional_bypass`).
+(`"$@"`, `$*`, `$0` … `$9`) is also judged with the following words substituted
+(`gatebypass.expand_positional`): `bash -c 'git push "$@"' _ --no-verify` is a push without hooks,
+`bash -c 'echo "$1"' _ -n` stays an `echo`.
 
 Wrappers that run the rest of the line (`shellsplit.WRAPPER_VALUE_OPTS`: `env` — also `env -S
-'…'` — `command`, `exec`, `nohup`, `time`, `nice`, `sudo`, `timeout`, `stdbuf`, `ionice`,
-`caffeinate`, `xargs`) are peeled with their options, including the options that take a value
-(`nice -n 5`, `timeout -s KILL 600`) and `timeout`'s duration, so `timeout 600 git push …` is
-judged as the push.
+'…'`, `-S'…'`, `-iS '…'` — `command`, `exec`, `nohup`, `time`, `nice`, `sudo`, `doas`, `timeout` /
+`gtimeout`, `stdbuf`, `ionice`, `caffeinate`, `xargs`) are peeled with their options, including the
+options that take a value, also as the last letter of a bundle (`nice -n 5`, `timeout -s KILL 600`,
+`sudo -iu dev`, `xargs -0I {}`), and `timeout`'s duration, so `timeout 600 git push …` is judged as
+the push.
 
 `python -m harness push …` passes its arguments to `git push`, so it is judged like `git push …`
 (`gatebypass.harness_push_args`, also `-mharness`, `-m harness.__main__`, interpreter options and
@@ -126,7 +128,8 @@ hostile one (the git hooks and CI are the backstop). Open, by design or not yet 
 complexity:
 
 - **commands hidden in arguments**: `find … -exec git commit -n …`, `git submodule foreach '…'`,
-  `parallel`, `watch` and other runners not in the wrapper list; the gate judges the command word,
+  `parallel`, `watch`, `flock`, `chronic`, `uv run` and other runners not in the wrapper list; the
+  gate judges the command word,
   not commands another program runs (`xargs` and the common wrappers are peeled, §1);
 - **shell functions and substitutions**: `f() { git push --no-verify; }; f`, `git push $(echo …)`,
   back-ticks, here-docs (the lexer raises and the gate fails open), aliases or functions defined

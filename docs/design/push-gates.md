@@ -165,13 +165,14 @@ patch-id --stable`, and the gate also compares it with the patch ids of the comm
 per range — a larger range cannot be judged and blocks): the same change under another sha is
 blocked and the message names the new sha. Patch ids that cannot be computed block. The diff options
 are pinned (`holdcli.PATCH_DIFF_OPTS` and `PATCH_GIT_CONFIG`: prefixes, renames, algorithm, context,
-textconv, binary attributes, root commits, path quoting), so a hold and a push under different git
-configurations agree. A hold recorded without a patch id gets one computed at push time while its
-commit still exists. Still escaping: the held change squashed or edited together with other changes,
-and merge commits (no patch id — `hold add` says the hold matches that sha only; a merge is asked
-for its parents first, never answered with an ancestor's patch). A hold whose commit no longer
-exists here and whose change is not in the push is reported stale; `release` accepts its full sha or
-a unique prefix (7+ characters) of it.
+textconv, binary attributes, root commits, path quoting; the diff is handled as bytes, so binary
+content never breaks the comparison), so a hold and a push under different git configurations agree.
+A hold recorded without a patch id gets one computed at push time while its commit still exists.
+Still escaping: the held change squashed or edited together with other changes, and merge commits
+(no patch id — `hold add` says the hold matches that sha only; a merge is asked for its parents
+first, never answered with an ancestor's patch). A hold whose commit no longer exists here and whose
+change is not in the push is reported stale; `release` accepts its full sha or a unique prefix (7+
+characters) of it.
 
 ## 7. Test-first push (`prepush/testfirst.py`, `prepush/pushfailure.py`)
 

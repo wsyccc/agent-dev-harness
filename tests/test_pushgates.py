@@ -220,6 +220,32 @@ def test_patch_ids_ignore_quoting_and_binary_attributes(tmp_path):
     assert HC.gate(r, "refs/heads/main %s refs/heads/main %s\n" % (new, ZERO), "origin") == 1
 
 
+def test_binary_files_neither_crash_a_hold_nor_block_an_unrelated_push(tmp_path):
+    r = str(tmp_path / "r")
+    make_repo(r, commits=1)
+    g(r, "checkout", "-q", "-b", "side")
+    with open(os.path.join(r, "s.txt"), "w") as f:
+        f.write("s")
+    g(r, "add", "s.txt")
+    g(r, "commit", "-qm", "side")
+    assert HC.main(["--repo", r, "add", "side", "--reason", "held on another branch"]) == 0
+    g(r, "checkout", "-q", "main")
+    with open(os.path.join(r, "img.bin"), "wb") as f:
+        f.write(bytes([0x89, 0x50, 0xff, 0xfe, 0x00, 0xc3, 0x28]) * 20)
+    g(r, "add", "img.bin")
+    g(r, "commit", "-qm", "binary")
+    head = g(r, "rev-parse", "HEAD")
+    assert HC.main(["--repo", r, "add", head, "--reason", "a binary change, held too"]) == 0
+    assert HC.main(["--repo", r, "release", head, "--reason", "it may go after all, fine"]) == 0
+    assert HC.gate(r, "refs/heads/main %s refs/heads/main %s\n" % (head, ZERO), "origin") == 0
+
+
+def test_a_root_commit_has_a_patch_id(tmp_path):
+    r = str(tmp_path / "r")
+    (c0,) = make_repo(r, commits=1)
+    assert HC.commit_patch_id(r, c0) != ""
+
+
 def test_a_merge_has_no_patch_id(tmp_path):
     r = str(tmp_path / "r")
     make_repo(r, commits=1)

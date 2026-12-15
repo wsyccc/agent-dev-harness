@@ -33,6 +33,8 @@ WRAPPER_VALUE_OPTS = {
                        "-p", "--prompt", "-r", "--role", "-t", "--type", "-U", "--other-user", "-T",
                        "--command-timeout"}),
     "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
+    "gtimeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
+    "doas": frozenset({"-u", "-C"}),
     "stdbuf": frozenset({"-i", "--input", "-o", "--output", "-e", "--error"}),
     "ionice": frozenset({"-c", "--class", "-n", "--classdata", "-t"}),
     "caffeinate": frozenset({"-t", "-w"}),
@@ -41,7 +43,7 @@ WRAPPER_VALUE_OPTS = {
 }
 WRAPPERS = frozenset(WRAPPER_VALUE_OPTS)
 #: Positional words a wrapper takes before the command (``timeout 600 git push``).
-WRAPPER_POSITIONALS = {"timeout": 1}
+WRAPPER_POSITIONALS = {"timeout": 1, "gtimeout": 1}
 #: Reserved words that can open a simple command (``if git push …``, ``then HUSKY=0 git push``,
 #: ``{ git push …; }``, ``! git commit …``): the command after them is what runs.
 KEYWORDS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
@@ -165,13 +167,20 @@ def split_prefix(toks: List[str]) -> Tuple[dict, List[str]]:
             values = WRAPPER_VALUE_OPTS[name]
             while rest and rest[0].startswith("-") and rest[0] != "--":
                 opt = rest.pop(0)
-                if name == "env" and opt in ("-S", "--split-string") and rest:
-                    rest = rest.pop(0).split() + rest   # env -S 'cmd args': the string is the command
-                    continue
+                if name == "env":                        # env -S 'cmd args': the string is the command
+                    m = re.fullmatch(r"(?:--split-string=|-[A-Za-z0-9]*S)(.*)", opt, re.S)
+                    if m and m.group(1):
+                        rest = m.group(1).split() + rest     # -S'…' / -iS'…' / --split-string=…
+                        continue
+                    if (m or opt == "--split-string") and rest:
+                        rest = rest.pop(0).split() + rest
+                        continue
                 if name == "nice" and re.fullmatch(r"-[0-9]+", opt):
                     continue                             # nice -5
-                if opt in values and rest:
-                    rest.pop(0)                          # the option's value
+                if opt in values or (not opt.startswith("--") and len(opt) > 2 and "-" + opt[-1] in values
+                                     and opt[1:-1].isalnum()):
+                    if rest:
+                        rest.pop(0)                      # the option's value (also -iu dev, -0I {})
             if rest and rest[0] == "--":
                 rest.pop(0)
             for _ in range(WRAPPER_POSITIONALS.get(name, 0)):

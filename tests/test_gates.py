@@ -167,6 +167,12 @@ def test_not_swallowed(cmd):
     "echo x | xargs -n 1 git push --no-verify",
     "env -S 'git push --no-verify'",
     "sudo -u dev git push --no-verify",
+    "sudo -iu dev git push --no-verify",
+    "echo x | xargs -0I {} git push --no-verify",
+    "env -S\"git push --no-verify\"",
+    "env -iS 'git push --no-verify'",
+    "gtimeout 60 git push --no-verify",
+    "bash -c 'git push $0' --no-verify",
 ])
 def test_bypass_behind_reserved_words_and_bundled_shell_flags(cmd):
     assert gatebypass.hits(cmd)
@@ -208,6 +214,9 @@ def test_shell_c_command_only_for_a_real_c_flag():
 @pytest.mark.parametrize("cmd", [
     "bash -c 'echo hi' name arg", "sh -c 'make test' -- x", "timeout 600 git push origin HEAD:main",
     "nice -n 5 make", "bash -c 'git push \"$@\"' _ origin HEAD:main", "xargs -n 1 echo",
+    "bash -c 'echo \"$1\"' _ -n", "sh -c 'head -n 5 \"$1\"' _ -n", "sh -c 'sort \"$@\"' _ -rn f",
+    "bash -c 'git push \"$@\"' _ -n", "bash -c 'git log \"$@\"' _ --no-verify", "nice -n5 make",
+    "sudo -u x make", "env -i PATH=/usr/bin make", "xargs -0 -r rm",
 ])
 def test_wrappers_and_positional_words_do_not_over_block(cmd):
     assert gatebypass.hits(cmd) == [], cmd
@@ -221,3 +230,5 @@ def test_env_bypasses_on_a_real_environment():
     assert gatebypass.env_bypasses({"HUSKY": "0"}) == ["HUSKY=0"]
     assert gatebypass.env_bypasses({"GIT_CONFIG_PARAMETERS": "'core.hookspath'='/tmp/x'"})
     assert gatebypass.env_bypasses({"GIT_CONFIG_KEY_0": "include.path", "GIT_CONFIG_VALUE_0": "/tmp/c"})
+    assert gatebypass.env_bypasses({"GIT_CONFIG_PARAMETERS": "'core.hooksPath=/tmp/x'"})     # older form
+    assert gatebypass.env_bypasses({"GIT_CONFIG_PARAMETERS": "'core.hooksPath=githooks'"}) == []

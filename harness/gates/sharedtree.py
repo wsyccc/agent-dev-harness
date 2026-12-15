@@ -132,6 +132,7 @@ def hits(cmd: str, *, _depth: int = 0) -> List[dict]:
         if not toks:
             continue
         inners = gatebypass.shell_c_commands(toks)
+        inners += gatebypass.expand_positional(toks) if inners else []
         if not inners and toks[0] == "eval":
             inners = [" ".join(toks[1:])]
         if inners:

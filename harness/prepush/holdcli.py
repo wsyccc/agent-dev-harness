@@ -24,7 +24,8 @@ from . import holds as H
 
 
 def _git(repo: str, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "--no-replace-objects", *args], cwd=repo, capture_output=True, text=True)
+    return subprocess.run(["git", "--no-replace-objects", *args], cwd=repo, capture_output=True, text=True,
+                          errors="replace")
 
 
 def common_dir(repo: str) -> str:
@@ -90,17 +91,18 @@ def _patch_id_lines(repo: str, rng: List[str]) -> Optional[Dict[str, str]]:
     cnt = _git(repo, "rev-list", "--count", "--no-merges", *rng)
     if cnt.returncode != 0 or not cnt.stdout.strip().isdigit() or int(cnt.stdout) > PATCH_ID_MAX_COMMITS:
         return None
-    log = _git(repo, *PATCH_GIT_CONFIG, "log", "-p", "--no-merges", *PATCH_DIFF_OPTS, "--format=commit %H", *rng)
+    # bytes all the way: with --text a binary file's raw bytes are in the diff (not UTF-8)
+    log = subprocess.run(["git", "--no-replace-objects", *PATCH_GIT_CONFIG, "log", "-p", "--no-merges",
+                          *PATCH_DIFF_OPTS, "--format=commit %H", *rng], cwd=repo, capture_output=True)
     if log.returncode != 0:
         return None
     if not log.stdout.strip():
         return {}
-    pid = subprocess.run(["git", "patch-id", "--stable"], cwd=repo, input=log.stdout,
-                         capture_output=True, text=True)
+    pid = subprocess.run(["git", "patch-id", "--stable"], cwd=repo, input=log.stdout, capture_output=True)
     if pid.returncode != 0:
         return None
     out: Dict[str, str] = {}
-    for line in pid.stdout.splitlines():
+    for line in pid.stdout.decode("ascii", "replace").splitlines():
         parts = line.split()
         if len(parts) == 2:
             out[parts[0]] = parts[1]
@@ -126,8 +128,8 @@ def commit_patch_id(repo: str, sha: str) -> str:
     """The patch id of one commit; ``""`` for merges, empty commits, or when git fails.
     (``log --no-merges -1 <merge>`` would answer with an ancestor's patch, so merges are asked first.)"""
     parents = _git(repo, "rev-list", "--parents", "-n", "1", sha)
-    if parents.returncode != 0 or len(parents.stdout.split()) != 2:
-        return ""
+    if parents.returncode != 0 or not 1 <= len(parents.stdout.split()) <= 2:
+        return ""                                    # a merge (3+ words) or unreadable; a root is fine
     ids = _patch_id_lines(repo, ["-1", sha])
     return next(iter(ids), "") if ids else ""
 

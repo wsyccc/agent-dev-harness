@@ -280,6 +280,21 @@ def test_a_job_that_works_between_usage_limits_is_not_blocked():
     assert why == "done: all good" and io.t - T0 > timedelta(hours=150)     # >> max_limited_s (24 h)
 
 
+def test_a_laptop_sleeping_through_a_short_turn_is_not_work():
+    """The turn length is monotonic: wall time jumping (sleep) does not reset the usage-limit bound."""
+    n = iter(range(10 ** 6))
+    io = FakeIO(S.SessionState(S.LIMITED, resets_at=T0 - timedelta(hours=1), uuid="l"))
+    io.wall_jump = 0.0
+    io.wall = lambda: io.mono() + io.wall_jump
+
+    def short_turn_long_sleep(io):
+        io.wall_jump += 4 * 3600                           # the lid was closed; no work happened
+        return S.SessionState(S.LIMITED, resets_at=io.t - timedelta(hours=1), uuid="s%d" % next(n))
+    io.turns = [short_turn_long_sleep] * 1000
+    why, _ = run_bounded(io)
+    assert "has not lifted" in why
+
+
 def test_flickering_occupancy_does_not_unbound_the_no_transcript_wait():
     io = FakeIO(S.SessionState(S.EMPTY), path=None)
     flip = iter(range(10 ** 7))

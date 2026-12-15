@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from typing import Dict, List, Mapping, Optional, Sequence
 
 from . import shellsplit
@@ -212,6 +213,7 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
                     exported[k] = v
             continue
         inners = shell_c_commands(toks)
+        inners += expand_positional(toks) if inners else []
         if not inners and toks[0] == "eval":
             inners = [" ".join(toks[1:])]
         if inners:
@@ -227,10 +229,6 @@ def _hits(cmd: str, table: Mapping[str, tuple], allowed_hooks_paths: Sequence[st
                         continue           # maybe an unknown option's value; judge the others
                 if not lexed:
                     raise shellsplit.LexError("no word of the -c call can be lexed")   # callers fail open
-            pos = positional_bypass(toks)
-            if pos:
-                out.append({"kind": "no_verify", "verb": os.path.basename(toks[0]) + " -c", "token": pos,
-                            "disables": "hooks of a command the script runs with its arguments (\"$@\")"})
             continue
         verb, top, args = git_subcommand(toks)
         if not verb:
@@ -306,41 +304,34 @@ def shell_c_commands(toks: List[str]) -> List[str]:
     return words if has_c else []
 
 
-_POSITIONAL_REF = re.compile(r"\$(?:[@*1-9]|\{[@*1-9])")
+_POSITIONAL_REF = re.compile(r'"\$(?:\{([@*0-9])\}|([@*0-9]))"|\$(?:\{([@*0-9])\}|([@*0-9]))')
 
 
-def positional_bypass(toks: List[str]) -> Optional[str]:
-    """``bash -c 'git push "$@"' _ --no-verify``: a hook-skip spelling among the words after a
-    command string that uses its positional parameters. Everything after the first non-option
-    word is positional (the shell stops parsing options there), whatever it starts with."""
+def expand_positional(toks: List[str]) -> List[str]:
+    """``bash -c 'git push "$@"' _ --no-verify``: each command-string candidate that uses its
+    positional parameters (``$0`` … ``$9``, ``$@``, ``$*``), with the words that follow it in
+    ``toks`` substituted (shell-quoted) — so the expansion is judged by the same rules as any
+    command, and ``bash -c 'echo "$1"' _ -n`` stays an ``echo``. ``[]`` when there is none."""
     words = shell_c_commands(toks)
-    if not words:
-        return None
-    first = None
-    pending = 0
-    for i, t in enumerate(toks[1:], 1):            # the index of the first non-option word
-        if pending:
-            pending -= 1
+    out = []
+    for w in dict.fromkeys(words):
+        if not _POSITIONAL_REF.search(w):
             continue
-        if t == "--":
+        try:
+            args = toks[len(toks) - toks[::-1].index(w):]          # the words after (the last) ``w``
+        except ValueError:
             continue
-        if t.startswith("--"):
-            pending = 1 if t in _SHELL_VALUE_LONG else 0
+        if not args:
             continue
-        if len(t) > 1 and t[0] in "-+":
-            pending = sum(1 for ch in t[1:] if ch in "oO")
-            continue
-        first = i
-        break
-    if first is None:
-        return None
-    scripts = [w for w in words if _POSITIONAL_REF.search(w)]
-    if not scripts:
-        return None
-    for w in toks[first + 1:]:
-        if _is_no_verify("commit", w) or _is_no_verify("push", w):
-            return w
-    return None
+
+        def repl(m, args=args):
+            name = next(g for g in m.groups() if g is not None)
+            if name in "@*":
+                return " ".join(shlex.quote(a) for a in args[1:])
+            k = int(name)
+            return shlex.quote(args[k]) if k < len(args) else "''"
+        out.append(_POSITIONAL_REF.sub(repl, w))
+    return out
 
 
 def shell_c_command(toks: List[str]) -> Optional[str]:
@@ -412,6 +403,8 @@ def env_bypasses(environ: Mapping[str, str], *, extra_envs: Optional[Mapping[str
                 out.append("%s=%s" % (name, value))
         elif name == "GIT_CONFIG_PARAMETERS":
             for key, val in _PARAM_PAIR.findall(value or ""):
+                if not val and "=" in key:
+                    key, _, val = key.partition("=")     # the older form: 'core.hooksPath=/x'
                 if _redirecting_key(key) and not (key.lower() == HOOKS_PATH_KEY and val in allowed_hooks_paths):
                     out.append("%s=%s" % (name, value))
                     break
