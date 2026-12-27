@@ -265,6 +265,9 @@ def drive(cfg: C.Config, jid: str, io: Optional[JobIO] = None) -> dict:
     io = io or JobIO(cfg, job)
     d = io.d
     dog = W.Watchdog(io, resume_prompt(jid), lim=limits(cfg))
+    # the turn an earlier driver of this job ran is our own too: without this, a resumed job waits
+    # until its own transcript looks old, because a fresh one may mean that somebody else is writing
+    dog.c.own_last_uuid, dog.c.own_ended_at = job.get("own_turn") or ("", None)
     mk = None
     try:
         result, reason, problems, commits = _watch_and_verify(cfg, job, io, dog)
@@ -274,6 +277,9 @@ def drive(cfg: C.Config, jid: str, io: Optional[JobIO] = None) -> dict:
         result, reason, commits = CRASHED, "the driver crashed", 0
         problems = [traceback.format_exc()[-2000:]]
         io.log("crashed", error=problems[0][-300:])
+    if dog.c.own_last_uuid:
+        job["own_turn"] = [dog.c.own_last_uuid, dog.c.own_ended_at]
+        save_job(cfg, job)
     outcome = {"id": jid, "result": result, "reason": reason, "problems": problems, "commits": commits,
                "branch": job["branch"], "worktree": job["worktree"], "marker": mk[1] if mk else "",
                "rounds": dog.c.rounds, "report": _safe_report(io)[-8000:],
@@ -366,7 +372,7 @@ def create(cfg: C.Config, *, repo: str, task: str, agent: str = "", base: str = 
 def spawn_driver(cfg: C.Config, jid: str) -> int:
     d = job_dir(cfg, jid)
     log = open(os.path.join(d, "driver.log"), "a", encoding="utf-8")
-    env = C.child_env(set_={"PYTHONPATH": _ROOT})
+    env = C.child_env(drop=cfg.str("HARNESS_AGENT_ENV_DROP").split())   # cwd puts the harness on the path
     p = subprocess.Popen([sys.executable, "-m", "harness", "dispatch", "run", "--id", jid], cwd=_ROOT, stdout=log,
                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
     return p.pid
@@ -385,6 +391,22 @@ def driver_running(d: str) -> bool:
     finally:
         fh.close()                                    # closing releases a lock we took
     return False
+
+
+def resume(cfg: C.Config, jid: str, note: str) -> Optional[int]:
+    """Continue a finished, blocked or stopped job with ``note`` for the session. -> driver pid; None =
+    a driver still holds the job. The old outcome is removed: it describes the previous run."""
+    d = job_dir(cfg, jid)
+    if driver_running(d):
+        return None
+    clear_markers(d)
+    try:
+        os.remove(os.path.join(d, "outcome.json"))
+    except FileNotFoundError:
+        pass
+    with open(os.path.join(d, "kick"), "w", encoding="utf-8") as f:
+        f.write(note or "resumed by a person")
+    return spawn_driver(cfg, jid)
 
 
 def cmd_run(cfg: C.Config, jid: str) -> int:
@@ -486,14 +508,12 @@ def main(argv=None) -> int:
                   "(up to HARNESS_AGENT_TIMEOUT_S); the worktree stays" % a.id)
             return 0
         if a.op == "resume":
-            if driver_running(d):
+            pid = resume(cfg, a.id, a.note)
+            if pid is None:
                 sys.stderr.write("a driver is still running for %s (it is watching the session); nothing to "
                                  "resume. To change course: dispatch stop, wait for it to exit, then resume.\n" % a.id)
                 return 1
-            clear_markers(d)
-            with open(os.path.join(d, "kick"), "w", encoding="utf-8") as f:
-                f.write(a.note or "resumed by a person")
-            print("driver pid %d" % spawn_driver(cfg, a.id))
+            print("driver pid %d" % pid)
             return 0
         return 2
     except (OSError, ValueError) as e:

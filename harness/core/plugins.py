@@ -19,8 +19,13 @@ from . import config as C
 
 #: seam -> built-in name -> ``module:attribute``.
 BUILTIN: Dict[str, Dict[str, str]] = {
-    "tracker": {"local_json": "harness.plugins.tracker.local_json:LocalJsonTracker"},
-    "codehost": {"github": "harness.plugins.codehost.github:GitHubCLI"},
+    "tracker": {"local_json": "harness.plugins.tracker.local_json:LocalJsonTracker",
+                "github": "harness.plugins.tracker.github_issues:GitHubIssues"},
+    "codehost": {"github": "harness.plugins.codehost.github:GitHubCLI",
+                 "local": "harness.plugins.codehost.local_git:LocalPullRequests"},
+    "notifier": {"log": "harness.plugins.notifier.basic:LogNotifier",
+                 "command": "harness.plugins.notifier.basic:CommandNotifier",
+                 "webhook": "harness.plugins.notifier.basic:WebhookNotifier"},
 }
 
 
@@ -57,6 +62,9 @@ def make_tracker(cfg: Optional[C.Config] = None):
     cls = resolve("tracker", name)
     if name == "local_json":
         return cls(cfg.path("HARNESS_TRACKER_FILE"))
+    if name == "github":
+        return cls(cfg.str("HARNESS_SERVICE_REPO"), gh=cfg.str("HARNESS_GH_BIN"),
+                   prefix=cfg.str("HARNESS_LABEL_PREFIX"), trusted=cfg.str("HARNESS_TRUSTED_LOGINS").split())
     return _construct(cls, cfg)
 
 
@@ -65,8 +73,17 @@ def make_codehost(cfg: Optional[C.Config] = None):
     name = cfg.str("HARNESS_CODEHOST").strip()
     cls = resolve("codehost", name)
     if name == "github":
-        return cls(cfg.str("HARNESS_CODEHOST_LOGIN") or None, gh=cfg.str("HARNESS_GH_BIN"))
+        return cls(cfg.str("HARNESS_CODEHOST_LOGIN") or None, gh=cfg.str("HARNESS_GH_BIN"),
+                   shared_login=cfg.str("HARNESS_CODEHOST_SHARED_LOGIN").strip() == "1",
+                   trusted=cfg.str("HARNESS_TRUSTED_LOGINS").split())
+    if name == "local":
+        return cls(cfg.path("HARNESS_CODEHOST_FILE"), cfg.path("HARNESS_SERVICE_CHECKOUT"))
     return _construct(cls, cfg)
+
+
+def make_notifier(cfg: Optional[C.Config] = None):
+    cfg = cfg or C.load()
+    return _construct(resolve("notifier", cfg.str("HARNESS_NOTIFIER").strip()), cfg)
 
 
 def _construct(factory: Any, cfg: C.Config) -> Any:

@@ -17,6 +17,11 @@
     orphans [--stop]                  leftovers of dead test runs, orphaned agent sessions (pods/orphans)
     dispatch start|done|block|status|stop|resume|run …
                                       unattended task in its own worktree, kept going by a watchdog
+    service doctor|setup|run|once|status|unit …
+                                      the loop: tickets -> agents -> pull requests -> review (service/)
+    ticket add|list|show|ready|comment …
+                                      tickets of the configured tracker, from the shell
+    pr list|comment|merged|closed …   pull requests of the `local` code host
 """
 from __future__ import annotations
 
@@ -41,6 +46,9 @@ DELEGATED = {
     "killtree": "harness.pods.proctree",
     "orphans": "harness.pods.orphans",
     "dispatch": "harness.dispatch.jobs",
+    "service": "harness.service.cli:service",
+    "ticket": "harness.service.cli:ticket",
+    "pr": "harness.service.cli:pr",
 }
 
 
@@ -48,7 +56,8 @@ def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] in DELEGATED:
         import importlib  # noqa: PLC0415
-        return int(importlib.import_module(DELEGATED[args[0]]).main(args[1:]) or 0)
+        mod, _, fn = DELEGATED[args[0]].partition(":")
+        return int(getattr(importlib.import_module(mod), fn or "main")(args[1:]) or 0)
     ap = argparse.ArgumentParser(prog="harness")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("card")

@@ -524,3 +524,22 @@ def test_resume_refuses_while_a_driver_runs(world, monkeypatch, capsys):
         assert "still running" in capsys.readouterr().err
         assert J.read_marker(d)[0] == W.STOPPED and not os.path.exists(os.path.join(d, "kick"))
     assert not J.driver_running(d)
+
+
+def test_a_resumed_job_knows_its_own_last_turn(world, monkeypatch):
+    """A new driver must not take the transcript its predecessor just wrote for somebody else's work."""
+    out, job = run_job(world, "work", monkeypatch)
+    cfg = C.load()
+    assert out["result"] == J.VERIFIED
+    io = J.JobIO(cfg, J.load_job(cfg, job["id"]))
+    seen = []
+    monkeypatch.setattr(J, "_watch_and_verify", lambda c, j, i, dog: seen.append(dog.c) or (J.VERIFIED, "", [], 1))
+    J.drive(cfg, job["id"], io)
+    assert io.occupancy(seen[0]).free and not io.occupancy(W.Counters()).free
+
+
+def test_a_note_for_the_session_is_repeated_until_a_turn_really_ran():
+    io = FakeIO(S.SessionState(S.ENDED, uuid="a"), turns=[lambda io: None, finish])
+    dog = W.Watchdog(io, "continue", lim=LIM, kick="the reviewer wants blue")
+    assert dog.run() == "done: all good"
+    assert len(io.prompts) == 2 and all("the reviewer wants blue" in p for p in io.prompts) and dog.kick == ""

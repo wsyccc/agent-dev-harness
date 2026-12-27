@@ -110,6 +110,16 @@ blocking, stricter `__version__` parsing for release tags).
 - **Dev contract**: `AGENTS.md`, `REVIEW_GUIDE.md`, `docs/` knowledge base, `devtools/setup-dev`,
   `devtools/hooks/{run,read_gate.py,bash_gate.py}`, `devtools/kb`, `.claude/settings.json`,
   `pyproject.toml`.
+- **Service** (`harness.service`, `python -m harness service …`): the harness runs end to end — ready
+  tickets, agents in their own work trees, verified commits pushed through the hooks, pull requests, review
+  answers, questions to people, clean-up after the merge. `service doctor` checks a setup, `service unit`
+  prints systemd / launchd files. Guide: `docs/deploy.md`. New commands `ticket` and `pr`.
+- **Plugins**: tracker `github` (GitHub Issues, status = label), code host `local`, notifiers `log`,
+  `command`, `webhook`. `GitHubCLI` opens pull requests (it cannot merge) and **now ignores comments of
+  people outside the project**; list review bots in `HARNESS_TRUSTED_LOGINS`.
+- **Dispatch**: agents no longer inherit the variables in `HARNESS_AGENT_ENV_DROP` (GitHub tokens, the
+  webhook URL) nor the harness's `PYTHONPATH`. A resumed job starts at once instead of waiting for its own
+  transcript to age, and a note for the session is repeated until a turn really ran.
 
 ## 0.1.0
 

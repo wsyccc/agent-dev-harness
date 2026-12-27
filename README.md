@@ -9,17 +9,20 @@ push from the same machine.
 
 It is the generic core of a harness I built and ran daily, where several headless agents worked
 tickets in parallel across machines and a human only agreed requirements at the start and merged
-at the end. Tracker, chat, product-repo and deployment integrations are not included; each one is
-reduced to a small `Protocol` with a local or CLI-backed reference implementation, so the whole
-pipeline runs — and is tested — offline.
+at the end. Trackers, code hosts and chat sit behind small `Protocol`s with working plugins (GitHub
+Issues and pull requests, webhooks, and local files), so the whole way runs for real — and is tested
+offline.
+
+**Run it:** label a GitHub issue `agent:ready` and get a pull request — [docs/deploy.md](docs/deploy.md).
+**Try it** on a local toy repository first — [examples/quickstart](examples/quickstart/README.md).
 
 ## At a glance
 
 | | |
 | --- | --- |
-| Languages | Python (about 70 files in `harness/`, plus `tests/` and `devtools/`), shell (3 git hooks in `githooks/`) |
-| Size | ~8k lines in `harness/`, 3k+ lines of tests |
-| Tests | 270+ test functions → 650+ collected cases (parametrised); 280+ of them carry the `guard` marker; full run in seconds, no network |
+| Languages | Python (about 85 files in `harness/`, plus `tests/` and `devtools/`), shell (3 git hooks in `githooks/`) |
+| Size | 9k+ lines in `harness/`, 4k+ lines of tests |
+| Tests | 300+ test functions → 700+ collected cases (parametrised); 310+ of them carry the `guard` marker; full run in seconds, no network |
 | Runtime deps | none — Python standard library only (`fcntl`, `subprocess`, `dataclasses`, `json`, …) |
 | Dev deps | `pytest`, `pytest-xdist` (`requirements-dev.txt`) |
 | External CLIs (optional, at the seams) | `git`, `gh` (GitHub), `claude` (Claude Code headless), any model CLI for the engine chain |
@@ -120,7 +123,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | **Configuration** | `core/config.py`: one registry of keys (default, purpose, example); environment > `.env` > default; `.env.example` is generated from it. |
 | **Any model CLI** | `models/chain.CommandEngine` wraps an arbitrary CLI (prompt as argv or stdin) as an engine in a fallback chain. |
 | **GitHub Actions** | `.github/workflows/ci.yml`: gitleaks over the full history, the built-in leak shapes over tree and commits, the suite on three Python versions. |
-| **pytest** | 650+ cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
+| **pytest** | 700+ cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
 
 ## Highlights
 
@@ -283,7 +286,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
   `test_concurrent_merges_lose_nothing` hammers `statestore.merge` from four threads.
 - **Offline by construction.** Every external system sits behind a protocol with a fake in the
   tests; the suite runs in seconds.
-- **A guard subset.** Tests marked `guard` (card ids, gates, leak rules, process ownership — 280+ cases) are what the pre-push gate
+- **A guard subset.** Tests marked `guard` (card ids, gates, leak rules, process ownership — 310+ cases) are what the pre-push gate
   runs when a green full-suite receipt already covers the change.
 - **This repo eats its own cooking.** Its own git hooks run the leak gate and the suite, its
   `.claude/settings.json` wires the read gate and the command gates for agents working on it, and
@@ -302,16 +305,17 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | `harness/hooks/` | Claude Code `PreToolUse` / `Stop` hooks wrapping the gates, plus an example `settings.json` |
 | `harness/prepush/` | Pre-push entry point (`run.py`), receipts and scope (`receipt.py`), release tags, push holds, the test-first push, branch check, landed check, starvation diagnosis |
 | `harness/leakguard/` | Leak gate: built-in rules, private denylist, scanner, git collection, hook entry points; split classifier |
-| `harness/plugins/` | `tracker/local_json`, `codehost/github` |
+| `harness/service/` | The loop: takes ready tickets, runs agents, pushes, opens pull requests, answers review, asks people; `doctor`, service files |
+| `harness/plugins/` | Trackers (`local_json`, `github`), code hosts (`github`, `local`), notifiers (`log`, `command`, `webhook`), author trust |
 | `harness/knowledge/` | Duplicate check for filed issues (`dedup.py`): agents that report the same problem twice add to one issue |
 | `harness/board/` | Reserved for the card board |
 | `githooks/` | `pre-commit`, `commit-msg` (leak gate), `pre-push` (leak gate, release tags, push holds, tests) |
 | `devtools/` | This repo's dev contract: `setup-dev`, hook wrappers for agents, knowledge-base routing (`kb`) |
-| `docs/` | Knowledge base: index, one design doc per area, pitfalls |
+| `docs/` | [Deployment guide](docs/deploy.md); knowledge base: index, one design doc per area, pitfalls |
 | `.env.example` | Every configuration key with its purpose and an example (generated) |
 | `.harness/` | Pre-push scope config, leak allowlist |
 | `examples/` | `quickstart/` (runs without credentials), `private/` (templates for the private denylist and split rules) |
-| `tests/` | 650+ pytest cases, no network |
+| `tests/` | 700+ pytest cases, no network |
 
 ## Getting started
 

@@ -77,20 +77,69 @@ KEYS: Tuple[Key, ...] = (
         "Seconds a state-file writer waits for the file lock before failing with the holder's pid.",
         "60", kind="float"),
     Key("HARNESS_TRACKER", "local_json",
-        "IssueTracker plugin: a built-in name (`local_json`) or a `module:attribute` spec.",
+        "IssueTracker plugin: a built-in name (`local_json`, `github`) or a `module:attribute` spec.",
         "my_pkg.trackers:JiraTracker"),
     Key("HARNESS_TRACKER_FILE", "state/tracker.json",
         "Data file of the `local_json` tracker.",
         "state/tracker.json", kind="path"),
     Key("HARNESS_CODEHOST", "github",
-        "CodeHost plugin: a built-in name (`github`) or a `module:attribute` spec.",
+        "CodeHost plugin: a built-in name (`github`, `local`) or a `module:attribute` spec.",
         "github"),
     Key("HARNESS_CODEHOST_LOGIN", "",
         "Account the harness acts as on the code host; its own comments are never treated as "
         "review feedback. Required by the `github` plugin.",
         "my-bot"),
+    Key("HARNESS_CODEHOST_SHARED_LOGIN", "0",
+        "1 = a person reviews with the same account the harness acts as; then only comments with the "
+        "harness's hidden marker count as its own. Better: give the harness its own account.",
+        "1", kind="int"),
+    Key("HARNESS_CODEHOST_FILE", "state/prs.json",
+        "Data file of the `local` code host.",
+        "state/prs.json", kind="path"),
+    Key("HARNESS_TRUSTED_LOGINS", "",
+        "Space-separated accounts outside the project whose comments may reach an agent (e.g. a review "
+        "bot). Owners, members and collaborators of the repository always may; nobody else.",
+        "my-review-bot"),
+    Key("HARNESS_LABEL_PREFIX", "agent:",
+        "Prefix of the status labels of the `github` tracker (`agent:ready`, `agent:working`, …).",
+        "agent:"),
+    Key("HARNESS_NOTIFIER", "log",
+        "Notifier plugin for messages that need a person: `log`, `command`, `webhook`, or a "
+        "`module:attribute` spec.",
+        "webhook"),
+    Key("HARNESS_NOTIFY_CMD", "",
+        "Command of the `command` notifier: title as last argument, text on standard input.",
+        "/usr/local/bin/notify"),
+    Key("HARNESS_NOTIFY_WEBHOOK_URL", "",
+        "URL of the `webhook` notifier (a secret: whoever has it can post).",
+        "https://chat.example.com/hooks/REPLACE_ME"),
+    Key("HARNESS_NOTIFY_WEBHOOK_FIELD", "text",
+        "JSON field the `webhook` notifier puts the message in.",
+        "content"),
+    Key("HARNESS_SERVICE_REPO", "",
+        "Repository `python -m harness service` works on (`owner/name`). One service per repository.",
+        "octo-org/octo-app"),
+    Key("HARNESS_SERVICE_CHECKOUT", "",
+        "Local clone of that repository (remote `origin`). The service adds work trees to it and never "
+        "changes the files checked out in it.",
+        "/srv/agents/octo-app", kind="path"),
+    Key("HARNESS_SERVICE_BASE", "main",
+        "Branch the service starts work from and opens pull requests against.",
+        "main"),
+    Key("HARNESS_SERVICE_DIR", "~/.cache/agent-dev-harness/service",
+        "State directory of the service (queue, lock).",
+        "/var/lib/agent-dev-harness/service", kind="path"),
+    Key("HARNESS_SERVICE_SLOTS", "1",
+        "How many tickets agents work on at the same time.",
+        "2", kind="int"),
+    Key("HARNESS_SERVICE_POLL_S", "60",
+        "Seconds between two service ticks.",
+        "60", kind="float"),
+    Key("HARNESS_SERVICE_PUSH_TIMEOUT_S", "3600",
+        "Longest time a push may take, the repository's own pre-push hook included.",
+        "3600", kind="float"),
     Key("HARNESS_GH_BIN", "gh",
-        "GitHub CLI executable used by the `github` code-host plugin.",
+        "GitHub CLI executable used by the `github` plugins.",
         "/usr/local/bin/gh"),
     Key("HARNESS_CLAUDE_BIN", "claude",
         "Claude Code CLI executable used to run headless agent turns.",
@@ -121,6 +170,10 @@ KEYS: Tuple[Key, ...] = (
     Key("HARNESS_DISPATCH_CLAUDE_ARGS", "",
         "Extra arguments for every dispatched `claude -p` turn (shell-quoted), e.g. a permission mode.",
         "--permission-mode acceptEdits"),
+    Key("HARNESS_AGENT_ENV_DROP", "GH_TOKEN GITHUB_TOKEN HARNESS_NOTIFY_WEBHOOK_URL",
+        "Space-separated environment variables a dispatched agent does not get. Keeps credentials out "
+        "of its environment; it is not a sandbox (an agent runs as the same user as the service).",
+        "GH_TOKEN GITHUB_TOKEN MY_SECRET"),
     Key("HARNESS_DISPATCH_NOTIFY_CMD", "",
         "Optional command run when a dispatch job ends, with the path of its `outcome.json` appended "
         "(the seam for chat / mail notifications). Empty = no notification.",
@@ -301,3 +354,8 @@ def render_env_example() -> str:
             out.append("%s=%s" % (k.name, k.default))
         out.append("")
     return "\n".join(out)
+
+
+def load_path() -> str:
+    """The executable search path of this process (written into generated service files)."""
+    return os.environ.get("PATH", os.defpath)

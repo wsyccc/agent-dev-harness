@@ -16,7 +16,7 @@ harness/
   models/      model-call fallback chain
   knowledge/   dedup (is this issue already filed?); planned: findings, knowledge cards, session search
   board/       reserved (card board, web view)
-  plugins/     tracker/local_json, codehost/github
+  plugins/     tracker/{local_json,github_issues}, codehost/{github,local_git}, notifier/basic, trust
 commands/      reserved: generic workflow commands
 examples/      quickstart/ (runnable without credentials), private/ (templates for private config)
 ```

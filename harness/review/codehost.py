@@ -23,6 +23,17 @@ class CodeHost(Protocol):
     def latest_reviewer_ts(self, repo: str, pr: str) -> float: ...
 
 
+class PullRequests(CodeHost, Protocol):
+    """What the service needs on top: open a pull request, see what became of it, answer in it.
+    There is deliberately no way to merge."""
+
+    def create_pr(self, repo: str, *, branch: str, base: str, title: str, body: str) -> str:
+        """The URL. Idempotent per branch: a second call returns the existing pull request."""
+
+    def pr_state(self, repo: str, pr: str) -> str: ...       # OPEN | MERGED | CLOSED
+    def comment(self, repo: str, pr: str, text: str) -> None: ...
+
+
 def parse_ts(iso: Optional[str]) -> float:
     if not iso:
         return 0.0

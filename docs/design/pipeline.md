@@ -84,6 +84,9 @@ limits that keep coming back with no real work in between (`HARNESS_WATCH_MAX_LI
 actually slept; a resumed turn of ten minutes or more, or a resume by hand, resets the count).
 Notification is a seam: `HARNESS_DISPATCH_NOTIFY_CMD` gets the outcome file.
 
+A note for the session (`resume --note`, a repair) is repeated until a turn really ran. The driver stores
+its own last turn in `job.json`, so the next driver of the job does not take it for somebody else's.
+
 ## Answers as data (`models/structured.py`)
 
 `ask_structured(prompt, engines, shape, …)` wraps `run_chain`: an answer without the required keys moves
@@ -100,3 +103,4 @@ later migration steps, each with tests, configuration keys and plugins as descri
 ## Pitfalls
 
 - [transcript-tail-can-miss-the-last-record.md](../pitfalls/pipeline/transcript-tail-can-miss-the-last-record.md)
+- [A successor must know its predecessor's last write](../pitfalls/pipeline/a-successor-must-know-its-predecessors-last-write.md)

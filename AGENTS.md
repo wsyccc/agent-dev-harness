@@ -9,9 +9,10 @@ you write anything.
 | Path | What | Design doc (read before changing code there) |
 | --- | --- | --- |
 | `harness/core/` | config registry, plugin resolution, state files (`statestore`, `atomicio`, `flockwait`), `ratelimit`, `cardid`, `pathglob`, `IssueTracker` seam | `docs/design/core.md` |
-| `harness/plugins/` | seam implementations that talk to third-party tools (`tracker/local_json`, `codehost/github`) | `docs/design/core.md` |
+| `harness/plugins/` | seam implementations that talk to third-party tools (`tracker/`, `codehost/`, `notifier/`), and whose text may reach an agent (`trust`) | `docs/design/core.md` |
 | `harness/knowledge/`, `harness/board/` | duplicate check for filed issues (`dedup`); `board/` is reserved (no code yet) | `docs/design/core.md` |
 | `harness/pods/`, `harness/dispatch/`, `harness/review/`, `harness/models/` | scheduler, occupancy, process trees; agent seam, feature pipeline, unattended dispatch + watchdog; review loop + arbiter; model-call chain | `docs/design/pipeline.md` |
+| `harness/service/` | the loop from ticket to pull request, setup check, service files | `docs/design/service.md` |
 | `harness/gates/`, `harness/hooks/` | pure command verdicts (hook bypass, exit codes, shared work tree, Stop-time wait), read gate, Claude Code hook wrappers | `docs/design/gates.md` |
 | `harness/prepush/`, `harness/leakguard/`, `githooks/`, `.github/`, `.harness/` | leak gate, pre-push test scope, release tags, push holds, test-first push, CI | `docs/design/push-gates.md` |
 | `devtools/`, `.claude/`, `tests/conftest.py` | this repo's own dev contract (setup, repo hooks, knowledge-base lint) | `docs/design/dev-gates.md` |

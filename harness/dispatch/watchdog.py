@@ -217,8 +217,6 @@ class Watchdog:
                     self.c.limited_wait_s = 0.0         # someone resumed it and it moved
                 self.io.log("wait_interrupted", by=how)
                 return None
-        if a.kind == RESUME:
-            self.kick = ""
         return self._resume(a.reason, st.uuid, count=a.counts)
 
     def sleep_until(self, target: datetime, baseline_uuid: str) -> str:
@@ -261,6 +259,7 @@ class Watchdog:
             self.io.sleep(self.lim.poll_s)
             return None
         self.c.no_progress = 0
+        self.kick = ""                                  # only now: a turn that never ran delivered nothing
         self.c.own_last_uuid = after.uuid
         if after.state != S.TRANSIENT:
             self.c.transient_n = 0
