@@ -11,7 +11,7 @@ How to run it: [../deploy.md](../deploy.md). This page is for changing it.
 | `harness/service/texts.py` | the words sent to agents and people |
 | `harness/service/doctor.py` | read-only setup check; every FAIL says what to do |
 | `harness/service/units.py` | systemd / launchd files |
-| `harness/service/cli.py` | `service`, `ticket`, `pr` commands |
+| `harness/service/cli.py` | `service`, `ticket`, `pr` commands; `service status --json` is an interface for scripts: keep its fields |
 
 It adds no second scheduler, watchdog or verifier: `pods.scheduler.plan` picks tickets, `dispatch.jobs`
 runs and verifies the agent. The feature pipeline (`dispatch/feature/`, a reviewed design and several

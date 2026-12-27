@@ -573,6 +573,27 @@ def test_doctor_in_a_working_setup(world, monkeypatch, capsys):
     assert cli.service(["doctor"]) == 1 and "no such branch" in capsys.readouterr().out
 
 
+def test_status_without_tickets(world, capsys):
+    assert cli.service(["status"]) == 0 and capsys.readouterr().out == "no tickets yet\n"
+    assert cli.service(["status", "--json"]) == 0 and capsys.readouterr().out == "[]\n"
+
+
+def test_status_table_and_json(world, capsys):
+    title = "A title that is longer than the forty characters of the table"
+    (world.root / "svc").mkdir(exist_ok=True)
+    (world.root / "svc" / "tickets.json").write_text(json.dumps({"tickets": {
+        "1": {"phase": "review", "title": title, "job": "t1-abc", "pr": "https://example.com/pull/5", "rounds": 2},
+        "2": {"phase": "starting", "title": "Short"}}}))
+    assert cli.service(["status"]) == 0
+    assert capsys.readouterr().out == (
+        "1      review       t1-abc             A title that is longer than the forty ch https://example.com/pull/5\n"
+        "2      starting                        Short" + " " * 36 + "\n")
+    assert cli.service(["status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {"number": "1", "phase": "review", "title": title, "job": "t1-abc", "pr": "https://example.com/pull/5"},
+        {"number": "2", "phase": "starting", "title": "Short", "job": "", "pr": ""}]
+
+
 def test_ticket_cli(world, capsys):
     assert cli.ticket(["add", "Title", "--body", "text", "--ready"]) == 0
     n = capsys.readouterr().out.strip()

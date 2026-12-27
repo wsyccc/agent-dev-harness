@@ -4,7 +4,7 @@
     python -m harness service setup               create the ticket labels on GitHub
     python -m harness service run                 the loop
     python -m harness service once                one tick, then exit (cron, trying it out)
-    python -m harness service status              what it knows about each ticket
+    python -m harness service status [--json]     what it knows about each ticket
     python -m harness service unit systemd|launchd    print a service file for this checkout
 
     python -m harness ticket add TITLE [--body T | --body-file F] [--bug] [--ready]
@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import json
 import os
 import signal
 import sys
 import threading
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from ..core import config as C
 from ..core import plugins, statestore
@@ -28,6 +29,19 @@ from . import doctor, units
 from .engine import Service
 
 RC_ALREADY_RUNNING = 3
+
+
+def status_text(tickets: Dict[str, dict]) -> str:
+    if not tickets:
+        return "no tickets yet"
+    return "\n".join("%-6s %-12s %-18s %-40s %s" % (n, r["phase"], r.get("job", ""), r.get("title", "")[:40], r.get("pr", ""))
+                     for n, r in tickets.items())
+
+
+def status_json(tickets: Dict[str, dict]) -> str:
+    """For scripts: every field is always there, as a string; the title is not shortened."""
+    return json.dumps([{"number": n, "phase": r["phase"], "title": r.get("title", ""), "job": r.get("job", ""),
+                        "pr": r.get("pr", "")} for n, r in tickets.items()], indent=2)
 
 
 def _run(cfg: C.Config, once: bool) -> int:
@@ -54,8 +68,9 @@ def _run(cfg: C.Config, once: bool) -> int:
 def service(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="harness service")
     sub = ap.add_subparsers(dest="op", required=True)
-    for name in ("doctor", "setup", "run", "once", "status"):
+    for name in ("doctor", "setup", "run", "once"):
         sub.add_parser(name)
+    sub.add_parser("status").add_argument("--json", action="store_true", help="a JSON array, for scripts")
     sub.add_parser("unit").add_argument("kind", choices=("systemd", "launchd"))
     a = ap.parse_args(argv)
     cfg = C.load()
@@ -71,8 +86,8 @@ def service(argv: Optional[List[str]] = None) -> int:
             return 0
         if a.op == "status":
             state = statestore.load_lenient(os.path.join(cfg.path("HARNESS_SERVICE_DIR"), "tickets.json"))
-            for n, r in (state.get("tickets") or {}).items():
-                print("%-6s %-12s %-18s %-40s %s" % (n, r["phase"], r.get("job", ""), r.get("title", "")[:40], r.get("pr", "")))
+            tickets = state.get("tickets") or {}
+            print(status_json(tickets) if a.json else status_text(tickets))
             return 0
         if a.op == "unit":
             path = C.load_path()

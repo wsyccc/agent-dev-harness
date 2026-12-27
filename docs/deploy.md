@@ -112,6 +112,8 @@ tools are found. Generate it again when that changes.
 | see `agent:needs-human` | read its question, answer in a comment, set `agent:ready`: the same session goes on |
 
 `python3 -m harness service status` lists the tickets, `… dispatch status` the agent jobs.
+For scripts, `… service status --json` prints a JSON array with one object per ticket: `number`, `phase`,
+`title`, `job`, `pr` (all strings; `pr` is empty when there is none). Without tickets it is `[]`.
 To stop one agent: `… dispatch stop --id <job>`.
 
 Updating: `git pull` in the harness checkout, then restart the service. Running agents are not touched.
