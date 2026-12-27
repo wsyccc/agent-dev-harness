@@ -35,10 +35,13 @@ git's `#` lines), `pre-push` (below), CI.
 - every annotated tag message along the tag chain (nested tags included);
 - the **full tree** of the pushed commit: every blob and every path (submodule paths included) —
   so content committed before the gate existed is judged too;
-- every commit not reachable from what the remote reported for that ref (git's pre-push stdin;
-  remote-tracking refs are *not* trusted — they are local and movable; a new ref is judged with its
-  whole history): message, author and committer identity, the other commit headers, added /
-  renamed file names, added lines (first-parent diff for merges) — so something added and removed
+- every commit the destination does not have: not reachable from what the remote reported for that ref
+  (git's pre-push stdin), or, for a new ref, from the branches the push address reports when asked
+  (`published_heads`). Remote-tracking refs are *not* trusted — they are local and movable. No answer, or
+  an address git would rewrite (`url.*.insteadOf`, maybe a private mirror) = the whole history is judged.
+  Without the question, one old commit that is public anyway would block every new branch.
+  Per commit: message, author and committer identity, the other commit headers, added / renamed file
+  names, added lines (first-parent diff for merges) — so something added and removed
   inside the push is still caught. Identity values exempt from the built-in shapes (exact whole
   values, identity lines only): the pusher's `user.name` / `user.email` from the config *files*
   (not `git -c`). CI has no configured identity, so this repository's published author email is
