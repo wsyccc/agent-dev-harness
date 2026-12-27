@@ -45,7 +45,8 @@ git's `#` lines), `pre-push` (below), CI.
   inside the push is still caught. Identity values exempt from the built-in shapes (exact whole
   values, identity lines only): the pusher's `user.name` / `user.email` from the config *files*
   (not `git -c`). CI has no configured identity, so this repository's published author email is
-  a literal in the allowlist. Any other identity is judged — e.g. commits cherry-picked from a private
+  a literal in the allowlist, and so is the address GitHub puts on commits it makes itself (merge button,
+  pull request test merges). Any other identity is judged — e.g. commits cherry-picked from a private
   repository keep their original authors — and a private term blocks in every identity, the own
   one included (exemptions never reach the denylist). Text after the `<email>` other than the
   timestamp is scanned as a header.
