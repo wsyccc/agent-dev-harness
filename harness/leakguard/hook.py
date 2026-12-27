@@ -30,10 +30,10 @@ def _blocked(stage: str, why: str) -> int:
     return 1
 
 
-def gate_push(repo: str, refs_text: str, remote: str = "") -> int:
+def gate_push(repo: str, refs_text: str, url: str = "") -> int:
     try:
         scanner = make_scanner(repo)
-        found = G.scan_push(repo, refs_text, scanner, remote=remote)
+        found = G.scan_push(repo, refs_text, scanner, url=url)
     except (D.DenylistError, ValueError, G.GitError) as e:
         return _blocked("pre-push", str(e))
     if found:

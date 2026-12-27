@@ -190,7 +190,7 @@ def main(argv=None) -> int:
     if not shas:
         sys.stderr.write("pre-push: nothing with content is being pushed; no tests needed\n")
         return 0
-    rc = leakhook.gate_push(repo, refs, remote)
+    rc = leakhook.gate_push(repo, refs, url)
     if rc != 0:
         return rc
     for _, local_sha, remote_ref, _ in leakscan.parse_refs(refs):

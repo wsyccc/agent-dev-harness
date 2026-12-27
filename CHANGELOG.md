@@ -120,6 +120,9 @@ blocking, stricter `__version__` parsing for release tags).
 - **Dispatch**: agents no longer inherit the variables in `HARNESS_AGENT_ENV_DROP` (GitHub tokens, the
   webhook URL) nor the harness's `PYTHONPATH`. A resumed job starts at once instead of waiting for its own
   transcript to age, and a note for the session is repeated until a turn really ran.
+- **Leak gate**: a push that creates a branch is judged on the commits the destination does not have yet
+  (it is asked at push time) instead of the whole history; the full tree is still judged. When the
+  destination cannot be asked, the whole history is judged as before.
 
 ## 0.1.0
 

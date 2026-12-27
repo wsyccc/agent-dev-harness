@@ -21,8 +21,9 @@ Things that would otherwise hide content, each handled on purpose:
   (``GIT_NO_REPLACE_OBJECTS``), a grafts file blocks, per-invocation config
   (``git -c …`` / ``GIT_CONFIG_PARAMETERS``) is not passed on, and commits are read with plumbing
   (``cat-file commit``, ``diff-tree``) that ``log.*`` / ``diff.*`` / ``i18n.*`` settings do not change;
-* the commits judged are everything not reachable from what the remote said it has for that ref:
-  remote-tracking refs are not trusted (they are local and can be moved);
+* the commits judged are everything not reachable from what the destination says it has (for a new
+  ref: its branches, asked at push time): remote-tracking refs are not trusted (they are local and
+  can be moved);
 * the pre-push ref list is split on ASCII spaces only, and a line that does not parse blocks.
 
 The pushing user's own identity (``user.name`` / ``user.email`` from the config *files*, not from
@@ -68,12 +69,16 @@ _DROP_ENV = ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT")
 def git_env() -> dict:
     """The environment for every git call of the scanner (see the module docstring)."""
     return C.child_env(drop=_DROP_ENV, drop_prefixes=("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"),
-                       set_={"GIT_NO_REPLACE_OBJECTS": "1"})
+                       set_={"GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"})
 
 
-def _run(repo: str, *args: str, inp: Optional[bytes] = None) -> subprocess.CompletedProcess:
+LS_REMOTE_TIMEOUT_S = 60
+
+
+def _run(repo: str, *args: str, inp: Optional[bytes] = None,
+         timeout: Optional[float] = None) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "--no-replace-objects", "-c", "core.quotePath=false", *args], cwd=repo,
-                          input=inp, capture_output=True, env=git_env())
+                          input=inp, capture_output=True, env=git_env(), timeout=timeout)
 
 
 def _git(repo: str, *args: str, inp: Optional[bytes] = None) -> bytes:
@@ -161,13 +166,39 @@ def check_history_view(repo: str) -> None:
                        "with `git replace --convert-graft-file`" % path)
 
 
-def new_commits(repo: str, local_sha: str, remote_sha: str, remote: str = "") -> List[str]:
+def published_heads(repo: str, url: str) -> List[str]:
+    """Branch tips the push destination itself reports right now, as far as this repository has them.
+    ``[]`` = it cannot be told, so nothing is left out of the scan.
+
+    ``url`` is the address git hands the hook, not the remote's name (its fetch address may be another
+    repository). git applies ``url.*.insteadOf`` to it once more, which could ask a private mirror what is
+    public; if the address would change, the answer is not used."""
+    if not url or url.startswith("-"):
+        return []
+    try:
+        same = _run(repo, "ls-remote", "--get-url", url, timeout=LS_REMOTE_TIMEOUT_S)
+        if same.returncode != 0 or _text(same.stdout).rstrip("\n") != url:
+            return []
+        p = _run(repo, "ls-remote", "--heads", url, timeout=LS_REMOTE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return []
+    if p.returncode != 0:
+        return []
+    tips = {line.split("\t")[0] for line in _text(p.stdout).splitlines()}
+    return sorted(t for t in tips if _SHA.fullmatch(t) and _run(repo, "cat-file", "-e", t + "^{commit}").returncode == 0)
+
+
+def new_commits(repo: str, local_sha: str, remote_sha: str, url: str = "") -> List[str]:
     """Commits reachable from ``local_sha`` that are not reachable from ``remote_sha`` (oldest
     first). Remote-tracking refs are deliberately not used: they are local and can be stale or
-    moved, and a new ref (``remote_sha`` all zeros) is judged with its whole history."""
+    moved. For a new ref (``remote_sha`` all zeros) or a tip this repository does not have, the
+    destination is asked what it already has (:func:`published_heads`); no answer = the whole history."""
     args = ["rev-list", "--reverse", local_sha]
     if remote_sha and not is_zero(remote_sha) and _run(repo, "cat-file", "-e", remote_sha + "^{commit}").returncode == 0:
         args += ["--not", remote_sha]
+    else:
+        published = published_heads(repo, url)
+        args += ["--not", *published] if published else []
     return [s for s in _text(_git(repo, *args)).split() if s]
 
 
@@ -316,7 +347,7 @@ def _tag_chain(repo: str, sha: str) -> Iterator[Tuple[str, str]]:
         sha = first.split()[1]
 
 
-def scan_push(repo: str, refs_text: str, scanner: Scanner, *, remote: str = "") -> List[Finding]:
+def scan_push(repo: str, refs_text: str, scanner: Scanner, *, url: str = "") -> List[Finding]:
     """``scanner``'s allowlist is replaced, per ref, by the one committed in the pushed commit."""
     out: List[Finding] = []
     try:
@@ -334,7 +365,7 @@ def scan_push(repo: str, refs_text: str, scanner: Scanner, *, remote: str = "") 
         for _, body in _tag_chain(repo, local_sha):
             out += s.scan_text(body, "tag %s" % remote_ref)
         out += scan_tree(repo, commit, s)
-        for sha in new_commits(repo, commit, remote_sha, remote):
+        for sha in new_commits(repo, commit, remote_sha, url):
             out += scan_commit(repo, sha, s, exempt_identity=ident)
     return dedupe(out)
 

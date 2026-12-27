@@ -507,8 +507,84 @@ def test_remote_tracking_refs_do_not_hide_commits(leakrepo):
     git(leakrepo, "rm", "-q", "tmp.txt")
     tip = _commit_all(leakrepo, "remove")
     git(leakrepo, "update-ref", "refs/remotes/origin/main", tip)   # local, movable: not evidence
-    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), _scanner(leakrepo), remote="origin")
+    found = G.scan_push(str(leakrepo), _push_refs(leakrepo, tip), _scanner(leakrepo), url="origin")
     assert any(f.where.startswith("tmp.txt @ %s" % leaky[:10]) for f in found)
+
+
+@pytest.fixture
+def published(leakrepo, tmp_path):
+    """``leakrepo`` with an old leak in its history (gone from the tree) that ``bare`` already has."""
+    (leakrepo / "old.txt").write_text("acme was here\n")
+    _commit_all(leakrepo, "add")
+    git(leakrepo, "rm", "-q", "old.txt")
+    old = _commit_all(leakrepo, "remove")
+    bare = tmp_path / "dest.git"
+    git(tmp_path, "clone", "-q", "--bare", str(leakrepo), str(bare))
+    return leakrepo, str(bare), old
+
+
+@pytest.mark.guard
+def test_a_new_branch_is_not_blocked_by_what_the_destination_already_has(published):
+    repo, bare, old = published
+    (repo / "new.txt").write_text("fine\n")
+    tip = _commit_all(repo, "clean work")
+    refs = _push_refs(repo, tip, ref="refs/heads/work")
+    assert G.new_commits(str(repo), tip, "0" * 40, bare) == [tip]
+    assert G.scan_push(str(repo), refs, _scanner(repo), url=bare) == []
+    assert G.scan_push(str(repo), refs, _scanner(repo))                          # nobody to ask: whole history
+
+
+@pytest.mark.guard
+def test_a_new_branch_is_still_judged_on_everything_new(published):
+    repo, bare, old = published
+    (repo / "tmp.txt").write_text("acme again\n")
+    leaky = _commit_all(repo, "add")
+    git(repo, "rm", "-q", "tmp.txt")
+    tip = _commit_all(repo, "remove")
+    found = G.scan_push(str(repo), _push_refs(repo, tip, ref="refs/heads/work"), _scanner(repo), url=bare)
+    assert [f.where for f in found] == ["tmp.txt @ %s" % leaky[:10]]
+
+
+@pytest.mark.guard
+def test_the_tree_is_judged_even_when_the_destination_has_it(leakrepo, tmp_path):
+    (leakrepo / "still.txt").write_text("acme\n")
+    tip = _commit_all(leakrepo, "leak")
+    git(tmp_path, "clone", "-q", "--bare", str(leakrepo), "dest.git")
+    assert G.scan_push(str(leakrepo), _push_refs(leakrepo, tip, ref="refs/heads/work"), _scanner(leakrepo),
+                       url=str(tmp_path / "dest.git"))
+
+
+@pytest.mark.guard
+def test_no_clear_answer_from_the_destination_means_the_whole_history(published, tmp_path, monkeypatch):
+    repo, bare, old = published
+    assert G.published_heads(str(repo), bare) == [old]
+    assert G.published_heads(str(repo), str(tmp_path / "gone.git")) == [] and G.published_heads(str(repo), "") == []
+    assert G.published_heads(str(repo), "--upload-pack=x") == []
+    # the push goes to `public`, but git would ask the private mirror for it
+    git(tmp_path, "init", "-q", "--bare", "public.git")
+    public = str(tmp_path / "public.git")
+    git(repo, "config", "url.%s.insteadOf" % bare, public)
+    assert G.published_heads(str(repo), public) == []
+    git(repo, "config", "--unset", "url.%s.insteadOf" % bare)
+    real = G._run
+
+    def slow(r, *args, **kw):
+        if args[:2] == ("ls-remote", "--heads"):
+            raise subprocess.TimeoutExpired(args, 1)
+        return real(r, *args, **kw)
+    monkeypatch.setattr(G, "_run", slow)
+    assert G.published_heads(str(repo), bare) == []
+
+
+def test_the_hook_asks_the_push_address_not_the_remote_name(published, tmp_path):
+    """origin fetches from the private repository and pushes to a new public one: all of it is new there."""
+    repo, private, old = published
+    git(tmp_path, "init", "-q", "--bare", "public.git")
+    git(repo, "remote", "add", "origin", private)
+    git(repo, "remote", "set-url", "--push", "origin", str(tmp_path / "public.git"))
+    git(repo, "config", "core.hooksPath", os.path.join(ROOT, "githooks"))
+    p = git(repo, "push", "-q", "origin", "HEAD:refs/heads/work", check=False, env=_env())
+    assert p.returncode != 0 and "leak scan found" in p.stderr, p.stderr
 
 
 @pytest.mark.guard
