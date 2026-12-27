@@ -73,6 +73,47 @@ def test_tail_reader_and_finder(tmp_path):
     assert S.last_activity(str(f)) > 0 and S.read_tail(str(tmp_path / "missing")) == []
 
 
+def test_a_last_record_bigger_than_the_tail_is_still_read(tmp_path):
+    """One huge tool result must not turn a live session into "no transcript" (which ends in blocked)."""
+    f = tmp_path / "s.jsonl"
+    big = {"type": "user", "uuid": "big", "message": {"content": "x" * (S.TAIL_BYTES + 1000)}}
+    f.write_text(json.dumps(asst("a")) + "\n" + json.dumps(big) + "\n")
+    st = S.session_state(str(f))
+    assert (st.state, st.uuid) == (S.ACTIVE, "big")
+    # the same when only non-dialog records fit into the tail
+    noise = json.dumps({"type": "system", "uuid": "n", "text": "y" * 1000}) + "\n"
+    f.write_text(json.dumps(asst("a")) + "\n" + noise * (S.TAIL_BYTES // 1000 + 5))
+    st = S.session_state(str(f))
+    assert (st.state, st.uuid) == (S.ENDED, "a")
+
+
+def test_a_transcript_without_dialog_is_empty_and_ends(tmp_path):
+    f = tmp_path / "s.jsonl"
+    f.write_text((json.dumps({"type": "system", "text": "y" * 1000}) + "\n") * (S.TAIL_BYTES // 1000 + 5))
+    assert S.session_state(str(f)).state == S.EMPTY
+    assert S.session_state(str(tmp_path / "missing")).state == S.EMPTY
+
+
+@pytest.mark.parametrize("sep", ["\u2028", "\u2029", "\x85"])
+def test_records_are_split_on_newlines_only(tmp_path, sep):
+    """JSON strings may hold U+2028 & co. unescaped; ``str.splitlines`` would cut the record in two."""
+    f = tmp_path / "s.jsonl"
+    recs = [{"type": "user", "uuid": "u", "message": {"content": "hi"}}, asst("a", text="one%stwo" % sep)]
+    f.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
+    st = S.session_state(str(f))
+    assert (st.state, st.uuid) == (S.ENDED, "a")
+
+
+def test_last_report_finds_text_beyond_the_tail(tmp_path):
+    f = tmp_path / "s.jsonl"
+    f.write_text(json.dumps(asst("a", text="REPORT " + "x" * (S.TAIL_BYTES + 1000))) + "\n")
+
+    class IO:
+        def session_file(self):
+            return str(f)
+    assert J.last_report(IO()).startswith("REPORT ")
+
+
 def test_wait_ladder():
     assert RL.next_wait_s(None, 2) == (RL.DEFAULT_WAIT_S, 2)
     assert RL.next_wait_s(3600, 4) == (3600 + RL.BUFFER_S, 0)

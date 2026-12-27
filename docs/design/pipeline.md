@@ -12,7 +12,7 @@ the map and the rules that span modules.
 | `pods/occupancy.py` | `decide(state, probe)` | the caller's launcher |
 | `pods/proctree.py` | `plan(table, roots, self_pid)` (tree + led process groups, never the own lineage) | `kill_tree` (TERM, grace `HARNESS_KILL_GRACE_S`, re-scan, KILL), `python -m harness killtree` |
 | `dispatch/agents.py` | `last_json_block` (agent turn contract) | `ClaudeCodeRunner.spawn` (`HARNESS_CLAUDE_BIN`, `HARNESS_AGENT_TIMEOUT_S`) |
-| `dispatch/session.py` | `state_of_lines` (transcript -> active / ended / limited / transient / auth / fatal / empty) | tail reader, `find_session_file` (`HARNESS_CLAUDE_CONFIG_DIR`) |
+| `dispatch/session.py` | `state_of_lines` (transcript -> active / ended / limited / transient / auth / fatal / empty) | tail reader (grows until it holds a usable record), `find_session_file` (`HARNESS_CLAUDE_CONFIG_DIR`) |
 | `dispatch/busy.py` | `judge` (does another process run this session: id, work tree, fresh transcript) | `ps` / `/proc` / `lsof` probes |
 | `dispatch/watchdog.py` | `decide` (one tick's action), `core.ratelimit.next_wait_s` | `Watchdog` loop over an injected `WatchIO` |
 | `dispatch/jobs.py` | `verdict` (done = clean, on the branch, commits) | `python -m harness dispatch …`: worktree, driver, markers, outcome (`HARNESS_DISPATCH_*`, `HARNESS_WATCH_*`) |
@@ -83,4 +83,4 @@ later migration steps, each with tests, configuration keys and plugins as descri
 
 ## Pitfalls
 
-(none yet)
+- [transcript-tail-can-miss-the-last-record.md](../pitfalls/pipeline/transcript-tail-can-miss-the-last-record.md)

@@ -25,8 +25,12 @@ The reset time comes from the structured ``quotaLimits.resetsAt`` (epoch seconds
 without it gives ``resets_at=None`` and the caller uses the default wait. Guessing a time from
 banner prose in an unknown timezone is how waits end up wrong by hours.
 
-Only the tail of the file is read (:data:`TAIL_BYTES`): transcripts grow to tens of megabytes and
-the last record is always at the end.
+Normally only the tail of the file is read (:data:`TAIL_BYTES`): transcripts grow to tens of
+megabytes and the last record is at the end. A single record can be bigger than the tail, though (one
+huge tool result); when the tail holds no record of the wanted kind, a larger one is read, up to the
+whole file. "Nothing in the tail" must not read as "no transcript": the watchdog would give up on a
+live session. Records are separated by ``\\n`` only — JSON strings may contain U+2028 and other
+characters that ``str.splitlines`` also breaks on.
 """
 from __future__ import annotations
 
@@ -36,12 +40,13 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Iterable, List, Optional
+from typing import Any, Callable, Iterable, List, Optional
 
 ACTIVE, ENDED, LIMITED, TRANSIENT, AUTH, FATAL, EMPTY = (
     "active", "ended", "limited", "transient", "auth", "fatal", "empty")
 STATES = (ACTIVE, ENDED, LIMITED, TRANSIENT, AUTH, FATAL, EMPTY)
 TAIL_BYTES = 512 * 1024
+TAIL_GROWTH = 8                     # next size to try when the tail holds nothing usable
 FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens"})
 
 LIMIT_BANNER_RE = re.compile(r"you['’]?ve\s+hit\s+your\s+(?:[\w-]+\s+){0,2}limit"
@@ -139,9 +144,9 @@ def read_tail(path: str, max_bytes: int = TAIL_BYTES) -> List[dict]:
     except OSError:
         return []
     out = []
-    for line in raw.decode("utf-8", errors="replace").splitlines():
+    for line in raw.split(b"\n"):                      # not str.splitlines: see the module docstring
         try:
-            d = json.loads(line)
+            d = json.loads(line.decode("utf-8", errors="replace"))
         except ValueError:
             continue
         if isinstance(d, dict):
@@ -149,8 +154,23 @@ def read_tail(path: str, max_bytes: int = TAIL_BYTES) -> List[dict]:
     return out
 
 
+def read_tail_with(path: str, wanted: Callable[[dict], bool], max_bytes: int = TAIL_BYTES) -> List[dict]:
+    """The records of the smallest tail (``max_bytes``, then ``TAIL_GROWTH`` times more, …) that holds
+    a ``wanted`` one; the whole file's records when none does; [] on error."""
+    while True:
+        recs = read_tail(path, max_bytes)
+        if any(wanted(r) for r in recs):
+            return recs
+        try:
+            if os.path.getsize(path) <= max_bytes:
+                return recs
+        except OSError:
+            return recs
+        max_bytes *= TAIL_GROWTH
+
+
 def session_state(path: Optional[str]) -> SessionState:
-    return state_of_lines(read_tail(path)) if path else SessionState(EMPTY)
+    return state_of_lines(read_tail_with(path, is_dialog)) if path else SessionState(EMPTY)
 
 
 def find_session_file(session_id: str, config_dir: str) -> Optional[str]:

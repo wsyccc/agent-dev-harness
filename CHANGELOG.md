@@ -93,6 +93,10 @@ blocking, stricter `__version__` parsing for release tags).
   outcome and notifies. New keys `HARNESS_DISPATCH_*`, `HARNESS_WATCH_*` (including
   `_NO_TRANSCRIPT_S`, `_MAX_BUSY_S`, `_MAX_LIMITED_S`), `HARNESS_CLAUDE_CONFIG_DIR`;
   `core.ratelimit.next_wait_s` (wait ladder).
+- **Fixes (watchdog)**: a transcript whose last record is bigger than the tail that is read
+  (512 KiB) no longer reads as "no transcript" (the job ended `blocked` after
+  `HARNESS_WATCH_NO_TRANSCRIPT_S` with a wrong reason); records containing U+2028 / U+2029 / U+0085
+  are no longer cut in two and skipped. `dispatch.session.read_tail_with` is new.
 - **Split classifier**: `python -m harness split-classify` (first-match rules, leak-hit counts,
   reproducible table).
 - **Dev contract**: `AGENTS.md`, `REVIEW_GUIDE.md`, `docs/` knowledge base, `devtools/setup-dev`,

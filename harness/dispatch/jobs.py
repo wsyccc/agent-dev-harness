@@ -250,13 +250,11 @@ def limits(cfg: C.Config) -> W.Limits:
 
 
 def last_report(io: JobIO) -> str:
+    def has_text(rec: dict) -> bool:
+        return S.is_dialog(rec) and rec.get("type") == "assistant" and bool(S._text(rec).strip())
+
     path = io.session_file()
-    for rec in reversed(S.read_tail(path) if path else []):
-        if S.is_dialog(rec) and rec.get("type") == "assistant":
-            text = S._text(rec)
-            if text.strip():
-                return text
-    return ""
+    return next((S._text(r) for r in reversed(S.read_tail_with(path, has_text) if path else []) if has_text(r)), "")
 
 
 def drive(cfg: C.Config, jid: str, io: Optional[JobIO] = None) -> dict:
