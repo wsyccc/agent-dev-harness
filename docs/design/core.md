@@ -14,14 +14,14 @@ harness/
   leakguard/   leak gate (rules, denylist, scanner, git collection) + split classifier
   review/      CodeHost seam, review loop, arbiter
   models/      model-call fallback chain
-  knowledge/   reserved (engines for backlog / findings / knowledge cards / session search)
+  knowledge/   dedup (is this issue already filed?); planned: findings, knowledge cards, session search
   board/       reserved (card board, web view)
   plugins/     tracker/local_json, codehost/github
 commands/      reserved: generic workflow commands
 examples/      quickstart/ (runnable without credentials), private/ (templates for private config)
 ```
 
-`knowledge/` and `board/` hold only a docstring until their code is migrated; they exist so the
+`board/` holds only a docstring until its code is migrated; it exists so the
 target layout is visible and new code has an obvious home. Plugins live inside the package
 (`harness/plugins/`) rather than in a top-level `plugins/` so they import as `harness.plugins.*`
 without a second, collision-prone top-level package name.
@@ -66,10 +66,15 @@ without a second, collision-prone top-level package name.
 - `pathglob` is the path-aware glob used by every "first matching rule wins" table: `*` never
   crosses `/`, `**` is whole segments.
 
+- `knowledge/dedup.file_issue` is the way in for issues filed by agents: it adds to an open issue that is
+  certainly the same (same `source` marker, same title, or one title containing the other without any
+  disagreement) and creates one otherwise. Merging two different things is the expensive mistake, so
+  every doubt means "new issue" plus `related`. It uses only the `IssueTracker` seam.
+
 ## 5. CLI (`python -m harness`)
 
 `card`, `plan`, `check-cmd`, `explain-failure`, `leak-scan`, `split-classify`, `config`
-(usage in `harness/__main__.py`); `push`, `hold`, `branch-check`, `killtree`, `dispatch` are
+(usage in `harness/__main__.py`); `push`, `hold`, `branch-check`, `landed`, `killtree`, `orphans`, `dispatch` are
 delegated to their modules (`__main__.DELEGATED`), which parse their own arguments. `examples/quickstart/` shows the ones that need no credentials.
 
 ## Pitfalls

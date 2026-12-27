@@ -12,7 +12,9 @@
     push [git push args]              run the full suite before git connects, then push (prepush/testfirst)
     hold add|release|list|log …       push holds: "do not push this commit yet" (prepush/holds)
     branch-check <repo> <branch>      may an automated push of <branch> run from this work tree?
+    landed [<rev>…]                   is this work on the remote branch, also after a rebase? (prepush/landed)
     killtree [--dry-run] <pid>…       stop process trees and the process groups they lead (pods/proctree)
+    orphans [--stop]                  leftovers of dead test runs, orphaned agent sessions (pods/orphans)
     dispatch start|done|block|status|stop|resume|run …
                                       unattended task in its own worktree, kept going by a watchdog
 """
@@ -35,7 +37,9 @@ DELEGATED = {
     "push": "harness.prepush.testfirst",
     "hold": "harness.prepush.holdcli",
     "branch-check": "harness.prepush.branchcheck",
+    "landed": "harness.prepush.landed",
     "killtree": "harness.pods.proctree",
+    "orphans": "harness.pods.orphans",
     "dispatch": "harness.dispatch.jobs",
 }
 

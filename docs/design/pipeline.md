@@ -11,6 +11,7 @@ the map and the rules that span modules.
 | `pods/scheduler.py` | `plan(tickets, idle)` | `run_once(queue, FleetIO)` |
 | `pods/occupancy.py` | `decide(state, probe)` | the caller's launcher |
 | `pods/proctree.py` | `plan(table, roots, self_pid)` (tree + led process groups, never the own lineage) | `kill_tree` (TERM, grace `HARNESS_KILL_GRACE_S`, re-scan, KILL), `python -m harness killtree` |
+| `pods/orphans.py` | `judge` (leftover of a dead test run -> stop; orphaned agent -> report) | `python -m harness orphans [--stop]`, stops through `proctree` |
 | `dispatch/agents.py` | `last_json_block` (agent turn contract) | `ClaudeCodeRunner.spawn` (`HARNESS_CLAUDE_BIN`, `HARNESS_AGENT_TIMEOUT_S`) |
 | `dispatch/session.py` | `state_of_lines` (transcript -> active / ended / limited / transient / auth / fatal / empty) | tail reader (grows until it holds a usable record), `find_session_file` (`HARNESS_CLAUDE_CONFIG_DIR`) |
 | `dispatch/busy.py` | `judge` (does another process run this session: id, work tree, fresh transcript) | `ps` / `/proc` / `lsof` probes |
@@ -23,6 +24,7 @@ the map and the rules that span modules.
 | `review/arbiter.py` | — | one arbiter turn, binding verdict |
 | `review/codehost.py` | the `CodeHost` seam, `parse_ts` | implementations are plugins (`plugins/codehost/github.py`) |
 | `models/chain.py` | `classify_exit`, budget reservation | `run_chain` (cooldowns file, JSONL receipts; `HARNESS_MODEL_COOLDOWN_S`) |
+| `models/structured.py` | `problems` (does the answer have the shape), `find_object` | `ask_structured` through `run_chain`, one re-ask within one budget |
 
 ## Stopping processes (`pods/proctree.py`)
 
@@ -34,6 +36,13 @@ younger than first seen). A process table that cannot be read is "cannot tell" (
 "all gone". It does not judge ownership — that is a gate's job, with the session transcript.
 Known limit: process ages come from `ps` `etime` (one-second resolution), so a pid recycled within
 the same second as a target that was seen at age 0 still passes the "same process" check for KILL.
+
+## Leftover processes (`pods/orphans.py`)
+
+Evidence, not age or name, decides: a process may be stopped only when its working directory is the test
+tree of a pre-push whose pid is certainly gone, and it is an old enough orphan without a terminal. Orphaned
+agent sessions are only reported. Whatever cannot be read is left alone, and every target is judged again
+on a fresh process table right before it is stopped.
 
 ## Rules that span modules
 
@@ -74,6 +83,13 @@ process running the session (`HARNESS_WATCH_MAX_BUSY_S`), no transcript or an em
 limits that keep coming back with no real work in between (`HARNESS_WATCH_MAX_LIMITED_S` of time
 actually slept; a resumed turn of ten minutes or more, or a resume by hand, resets the count).
 Notification is a seam: `HARNESS_DISPATCH_NOTIFY_CMD` gets the outcome file.
+
+## Answers as data (`models/structured.py`)
+
+`ask_structured(prompt, engines, shape, …)` wraps `run_chain`: an answer without the required keys moves
+on to the next engine; wrong types or values go back once with the reasons; no answer at all is not
+re-asked. The result has a value only when it passed. Read-only engines only: a rejected answer means the
+prompt runs again.
 
 ## Planned here
 

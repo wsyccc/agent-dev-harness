@@ -19,7 +19,7 @@ pipeline runs — and is tested — offline.
 | --- | --- |
 | Languages | Python (about 70 files in `harness/`, plus `tests/` and `devtools/`), shell (3 git hooks in `githooks/`) |
 | Size | ~8k lines in `harness/`, 3k+ lines of tests |
-| Tests | 240+ test functions → 570+ collected cases (parametrised); 250+ of them carry the `guard` marker; full run in seconds, no network |
+| Tests | 270+ test functions → 650+ collected cases (parametrised); 280+ of them carry the `guard` marker; full run in seconds, no network |
 | Runtime deps | none — Python standard library only (`fcntl`, `subprocess`, `dataclasses`, `json`, …) |
 | Dev deps | `pytest`, `pytest-xdist` (`requirements-dev.txt`) |
 | External CLIs (optional, at the seams) | `git`, `gh` (GitHub), `claude` (Claude Code headless), any model CLI for the engine chain |
@@ -120,7 +120,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | **Configuration** | `core/config.py`: one registry of keys (default, purpose, example); environment > `.env` > default; `.env.example` is generated from it. |
 | **Any model CLI** | `models/chain.CommandEngine` wraps an arbitrary CLI (prompt as argv or stdin) as an engine in a fallback chain. |
 | **GitHub Actions** | `.github/workflows/ci.yml`: gitleaks over the full history, the built-in leak shapes over tree and commits, the suite on three Python versions. |
-| **pytest** | 570+ cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
+| **pytest** | 650+ cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
 
 ## Highlights
 
@@ -283,7 +283,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
   `test_concurrent_merges_lose_nothing` hammers `statestore.merge` from four threads.
 - **Offline by construction.** Every external system sits behind a protocol with a fake in the
   tests; the suite runs in seconds.
-- **A guard subset.** Tests marked `guard` (card ids, gates, leak rules — 250+ cases) are what the pre-push gate
+- **A guard subset.** Tests marked `guard` (card ids, gates, leak rules, process ownership — 280+ cases) are what the pre-push gate
   runs when a green full-suite receipt already covers the change.
 - **This repo eats its own cooking.** Its own git hooks run the leak gate and the suite, its
   `.claude/settings.json` wires the read gate and the command gates for agents working on it, and
@@ -294,23 +294,24 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | Path | What it is |
 | --- | --- |
 | `harness/core/` | Config registry, plugin resolution, `statestore` / `atomicio` / `flockwait`, `ratelimit`, `cardid`, `pathglob`, the `IssueTracker` seam |
-| `harness/pods/` | DAG scheduler over a pod fleet (`scheduler.py`), the shared occupancy verdict (`occupancy.py`), process-tree stopping (`proctree.py`) |
+| `harness/pods/` | DAG scheduler over a pod fleet (`scheduler.py`), the shared occupancy verdict (`occupancy.py`), process-tree stopping (`proctree.py`), leftovers of dead runs (`orphans.py`) |
 | `harness/dispatch/` | Agent seam (`agents.py`), the feature pipeline (`feature/`), and unattended dispatch: one task in its own worktree kept going by a watchdog (`jobs.py`, `watchdog.py`, `session.py`, `busy.py`) |
 | `harness/review/` | Review loop, arbiter, `CodeHost` seam |
-| `harness/models/` | Engine fallback chain with budgets, cooldowns and receipts |
+| `harness/models/` | Engine fallback chain with budgets, cooldowns and receipts; checked JSON answers with one re-ask (`structured.py`) |
 | `harness/gates/` | Pure command verdicts (hook bypass, swallowed exit codes, shared work tree), the Stop-time foreground-wait verdict, the shell lexer they share, the read gate |
 | `harness/hooks/` | Claude Code `PreToolUse` / `Stop` hooks wrapping the gates, plus an example `settings.json` |
-| `harness/prepush/` | Pre-push entry point (`run.py`), receipts and scope (`receipt.py`), release tags, push holds, the test-first push, branch check, starvation diagnosis |
+| `harness/prepush/` | Pre-push entry point (`run.py`), receipts and scope (`receipt.py`), release tags, push holds, the test-first push, branch check, landed check, starvation diagnosis |
 | `harness/leakguard/` | Leak gate: built-in rules, private denylist, scanner, git collection, hook entry points; split classifier |
 | `harness/plugins/` | `tracker/local_json`, `codehost/github` |
-| `harness/knowledge/`, `harness/board/` | Reserved for the knowledge engines and the card board |
+| `harness/knowledge/` | Duplicate check for filed issues (`dedup.py`): agents that report the same problem twice add to one issue |
+| `harness/board/` | Reserved for the card board |
 | `githooks/` | `pre-commit`, `commit-msg` (leak gate), `pre-push` (leak gate, release tags, push holds, tests) |
 | `devtools/` | This repo's dev contract: `setup-dev`, hook wrappers for agents, knowledge-base routing (`kb`) |
 | `docs/` | Knowledge base: index, one design doc per area, pitfalls |
 | `.env.example` | Every configuration key with its purpose and an example (generated) |
 | `.harness/` | Pre-push scope config, leak allowlist |
 | `examples/` | `quickstart/` (runs without credentials), `private/` (templates for the private denylist and split rules) |
-| `tests/` | 570+ pytest cases, no network |
+| `tests/` | 650+ pytest cases, no network |
 
 ## Getting started
 
@@ -329,6 +330,8 @@ python3 -m harness leak-scan --builtin-only --tree HEAD   # secrets / private sh
 python3 -m harness config                              # every configuration key, value and source
 python3 -m harness push origin HEAD:main               # full suite before git connects, then push
 python3 -m harness hold add HEAD --reason "waiting for review"   # no push may carry this commit
+python3 -m harness landed HEAD                         # on origin/main, also after a rebase? (exit 0 / 1 / 2)
+python3 -m harness orphans                             # leftovers of dead test runs, orphaned agent sessions
 python3 -m harness dispatch start --repo . --task-file task.md   # unattended session + watchdog
 ```
 

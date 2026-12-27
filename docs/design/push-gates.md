@@ -210,6 +210,13 @@ does not clean entries whose directory still exists. Before each test run the ga
 worktree only when its parent is named `prepush-<pid>-…`, that pid is certainly dead, it is older
 than 10 minutes and it is registered in this repository. Never blocks a push.
 
+## 10. Has it landed? (`prepush/landed.py`, `python -m harness landed`)
+
+Not a gate but the check behind any claim of "done": after a fresh fetch, does the remote branch contain
+the commit, or the same patch under another id (rebase, reworded message)? Exit 0 / 1 / 2 = yes / no /
+cannot tell; a failed fetch is always "cannot tell". Subject and author time are not evidence, because an
+amend keeps them.
+
 ## Pitfalls
 
 - [secret-shaped-samples-are-built-at-runtime.md](../pitfalls/push-gates/secret-shaped-samples-are-built-at-runtime.md)

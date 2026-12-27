@@ -91,10 +91,13 @@ ROUTES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("tests/test_cardid.py", ("core",)),
     ("tests/test_infra.py", ("core",)),
     ("tests/test_config_plugins.py", ("core",)),
+    ("tests/test_dedup.py", ("core",)),
     ("tests/test_feature.py", ("pipeline",)),
     ("tests/test_pods.py", ("pipeline",)),
     ("tests/test_proctree.py", ("pipeline",)),
     ("tests/test_dispatch_watchdog.py", ("pipeline",)),
+    ("tests/test_orphans.py", ("pipeline",)),
+    ("tests/test_structured.py", ("pipeline",)),
     ("tests/test_receipt_runner.py", ("pipeline", "push-gates")),
     ("tests/test_gates.py", ("gates",)),
     ("tests/test_readgate.py", ("gates",)),
@@ -103,6 +106,7 @@ ROUTES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("tests/test_leakguard.py", ("push-gates",)),
     ("tests/test_release.py", ("push-gates",)),
     ("tests/test_pushgates.py", ("push-gates",)),
+    ("tests/test_landed.py", ("push-gates",)),
 )
 
 

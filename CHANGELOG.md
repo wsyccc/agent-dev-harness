@@ -97,6 +97,14 @@ blocking, stricter `__version__` parsing for release tags).
   (512 KiB) no longer reads as "no transcript" (the job ended `blocked` after
   `HARNESS_WATCH_NO_TRANSCRIPT_S` with a wrong reason); records containing U+2028 / U+2029 / U+0085
   are no longer cut in two and skipped. `dispatch.session.read_tail_with` is new.
+- **Landed check**: `python -m harness landed [<rev>…]` — is this work on the remote branch, also when a
+  rebase gave it another id? A failed fetch is "cannot tell" (exit 2), never "yes".
+- **Checked JSON answers**: `harness.models.structured.ask_structured` — a shape in plain Python, one
+  re-ask with the reasons, and a clear failure instead of half an answer.
+- **Leftover processes**: `python -m harness orphans [--stop]` — processes of dead pre-push test runs
+  (may be stopped) and orphaned agent sessions (only reported).
+- **Duplicate check**: `harness.knowledge.dedup.file_issue` — agents that report the same problem again
+  add to the open issue instead of creating a copy.
 - **Split classifier**: `python -m harness split-classify` (first-match rules, leak-hit counts,
   reproducible table).
 - **Dev contract**: `AGENTS.md`, `REVIEW_GUIDE.md`, `docs/` knowledge base, `devtools/setup-dev`,
