@@ -114,6 +114,8 @@ blocking, stricter `__version__` parsing for release tags).
   tickets, agents in their own work trees, verified commits pushed through the hooks, pull requests, review
   answers, questions to people, clean-up after the merge. `service doctor` checks a setup, `service unit`
   prints systemd / launchd files. Guide: `docs/deploy.md`. New commands `ticket` and `pr`.
+- **`service status --json`**: a JSON array for scripts, one object per ticket with `number`, `phase`, `title`,
+  `job`, `pr` (all strings; `[]` without tickets). Without `--json`, an empty status now says `no tickets yet`.
 - **Plugins**: tracker `github` (GitHub Issues, status = label), code host `local`, notifiers `log`,
   `command`, `webhook`. `GitHubCLI` opens pull requests (it cannot merge) and **now ignores comments of
   people outside the project**; list review bots in `HARNESS_TRUSTED_LOGINS`.
