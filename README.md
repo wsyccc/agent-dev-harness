@@ -17,9 +17,9 @@ pipeline runs — and is tested — offline.
 
 | | |
 | --- | --- |
-| Languages | Python (56 files in `harness/`, 14 in `tests/`, plus `devtools/`), shell (3 git hooks in `githooks/`) |
-| Size | ~5.0k lines in `harness/`, ~1.9k lines of tests |
-| Tests | 152 test functions → 334 collected cases (parametrised); 167 of them carry the `guard` marker; full run a few seconds, no network |
+| Languages | Python (about 70 files in `harness/`, plus `tests/` and `devtools/`), shell (3 git hooks in `githooks/`) |
+| Size | ~8k lines in `harness/`, 3k+ lines of tests |
+| Tests | 240+ test functions → 570+ collected cases (parametrised); 250+ of them carry the `guard` marker; full run in seconds, no network |
 | Runtime deps | none — Python standard library only (`fcntl`, `subprocess`, `dataclasses`, `json`, …) |
 | Dev deps | `pytest`, `pytest-xdist` (`requirements-dev.txt`) |
 | External CLIs (optional, at the seams) | `git`, `gh` (GitHub), `claude` (Claude Code headless), any model CLI for the engine chain |
@@ -120,7 +120,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | **Configuration** | `core/config.py`: one registry of keys (default, purpose, example); environment > `.env` > default; `.env.example` is generated from it. |
 | **Any model CLI** | `models/chain.CommandEngine` wraps an arbitrary CLI (prompt as argv or stdin) as an engine in a fallback chain. |
 | **GitHub Actions** | `.github/workflows/ci.yml`: gitleaks over the full history, the built-in leak shapes over tree and commits, the suite on three Python versions. |
-| **pytest** | 334 cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
+| **pytest** | 570+ cases; a `guard` marker defines the fast subset the pre-push gate may run (`pytest.ini`). Integration tests build real throwaway git repos in `tmp_path` and run the hooks as subprocesses. |
 
 ## Highlights
 
@@ -282,8 +282,8 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
   full → guard → full scoping and that the pushed commit (not the working copy) is tested;
   `test_concurrent_merges_lose_nothing` hammers `statestore.merge` from four threads.
 - **Offline by construction.** Every external system sits behind a protocol with a fake in the
-  tests; the suite runs in ~4 s.
-- **A guard subset.** Tests marked `guard` (card ids, gates, leak rules — 167 cases) are what the pre-push gate
+  tests; the suite runs in seconds.
+- **A guard subset.** Tests marked `guard` (card ids, gates, leak rules — 250+ cases) are what the pre-push gate
   runs when a green full-suite receipt already covers the change.
 - **This repo eats its own cooking.** Its own git hooks run the leak gate and the suite, its
   `.claude/settings.json` wires the read gate and the command gates for agents working on it, and
@@ -310,7 +310,7 @@ The model-call fallback chain (`models/chain.py`) is a separate, self-contained 
 | `.env.example` | Every configuration key with its purpose and an example (generated) |
 | `.harness/` | Pre-push scope config, leak allowlist |
 | `examples/` | `quickstart/` (runs without credentials), `private/` (templates for the private denylist and split rules) |
-| `tests/` | 450+ pytest cases, no network |
+| `tests/` | 570+ pytest cases, no network |
 
 ## Getting started
 
