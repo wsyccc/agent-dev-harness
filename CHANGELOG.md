@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.0
+
+**The harness runs end to end.** Label a GitHub issue `agent:ready` and get a pull request; start with
+`docs/deploy.md`, or try it on a toy repository with `examples/quickstart`. Not tried yet: running
+permanently under systemd or launchd, and notifications to a real chat tool.
+
 Layout and safety groundwork for publishing more of the harness. **Breaking for importers**: module
 paths changed, and a few behaviours changed with them (listed below: configuration-driven defaults,
 a required code-host login, a renamed environment key, path-glob semantics for `cheap_globs`, the

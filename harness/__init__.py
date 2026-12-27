@@ -6,4 +6,4 @@ ticket runs next, whether a PR is clean, whether a push may proceed, whether a p
 small pure functions that are unit-tested without any network, git or model access.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
